@@ -89,6 +89,11 @@ export interface FlowStep {
   qtyLabel?: string;
   unitPriceDiv?: number;
   stageCostDiv?: number;
+  remainingCostDiv?: number;
+  estMarketDiv?: number;
+  savingsDiv?: number;
+  breakEvenBuyDiv?: number;
+  marketBasisRu?: string;
   imageUrl?: string;
   detailRu?: string;
   expectedModsRu?: string;

@@ -492,6 +492,88 @@ html, body {
   overflow: hidden;
 }
 
+.fc-skip-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.8rem;
+  padding: 0.56rem 0.82rem;
+  background: var(--profit-bg);
+  border-bottom: 1px solid #b7dfc4;
+  font-size: 0.81rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-skip-banner-text {
+  flex: 1 1 280px;
+  line-height: 1.34;
+}
+
+.fc-econ-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 0.38rem 0.48rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-econ-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.fc-econ-k {
+  color: var(--muted);
+}
+
+.fc-econ-v {
+  font-weight: 600;
+  color: var(--ink-strong);
+  white-space: nowrap;
+}
+
+.fc-stage-price-in {
+  width: 4.9rem;
+  background: var(--surface);
+  color: var(--ink-strong);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  padding: 0.14rem 0.34rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-econ-verdict {
+  border-radius: 4px;
+  padding: 0.2rem 0.38rem;
+  font-size: 0.72rem;
+  line-height: 1.26;
+  color: var(--muted);
+  background: rgba(22, 24, 28, 0.04);
+}
+
+.fc-econ-verdict.fc-econ-save {
+  background: var(--profit-bg);
+  color: var(--profit);
+  border: 1px solid #b7dfc4;
+}
+
+.fc-econ-verdict.fc-econ-cost {
+  background: var(--loss-bg);
+  color: var(--loss);
+  border: 1px solid #f5c2c2;
+}
+
 .fc-toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -131,7 +131,7 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 				baseCost = floor.WhiteBaseDiv
 			}
 			res := SimulateVariant(v, baseCost, floor.SellFloorDiv, floor.SellHighDiv, snap.PriceMapDiv, curDefs, trials, seed+uint64(i*97+j*13))
-			res.Flow = buildCraftFlow(snap.League, bp, v, baseCost, floor.SellFloorDiv, snap.PriceMapDiv, images, curDefs)
+			res.Flow = buildCraftFlow(snap.League, bp, v, floor, baseCost, res.MeanNetCostDiv, snap.PriceMapDiv, images, curDefs)
 			variants = append(variants, res)
 			if res.NetMarginFloorDiv > variants[bestIdx].NetMarginFloorDiv {
 				bestIdx = j
@@ -320,13 +320,16 @@ func SimulateVariant(
 					// Base already paid at start of attempt.
 
 				case catalog.RuleRollMagicBase:
-					// Simulate rolling a white base until hitting a T1/T2 starter mod (buying new white bases on miss).
+					// Craft-of-Exile-calibrated magic roll: Transmute rolls 1 affix (50% prefix / 50% suffix),
+					// Aug rolls the complementary affix — combined hit chance across Transmute+Aug equals p.
 					p := clampProb(op.SuccessProb, 0.15)
 					maxTries := op.MaxRetries
 					if maxTries <= 0 {
 						maxTries = 15
 					}
 					hit := false
+					pTrans := p * 0.50
+					pAugGivenMiss := (p - pTrans) / math.Max(1.0-pTrans, 0.01)
 					for r := 0; r < maxTries; r++ {
 						if r > 0 {
 							basesUsed++
@@ -336,7 +339,7 @@ func SimulateVariant(
 						// Step 1: Transmute
 						gross += priceOf(op.CurrencyKey)
 						totalQty[op.CurrencyKey]++
-						if rng.Float64() < p*0.65 {
+						if rng.Float64() < pTrans {
 							// Hit on Transmute -> apply Aug + Regal
 							gross += priceOf(op.AuxCurrencyKey) + priceOf(op.OmenKey)
 							totalQty[op.AuxCurrencyKey]++
@@ -344,10 +347,10 @@ func SimulateVariant(
 							hit = true
 							break
 						}
-						// Missed on Transmute -> cheap Aug check
+						// Missed on Transmute -> Aug rolls the complementary affix slot
 						gross += priceOf(op.AuxCurrencyKey)
 						totalQty[op.AuxCurrencyKey]++
-						if rng.Float64() < p*0.50 {
+						if rng.Float64() < pAugGivenMiss {
 							gross += priceOf(op.OmenKey)
 							totalQty[op.OmenKey]++
 							hit = true

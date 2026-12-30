@@ -1,5 +1,5 @@
-import { Component, For, Show, createSignal } from "solid-js";
-import { FlowStep, fmtDiv, fmtSmartPrice } from "~/lib/api";
+import { Component, For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { FlowStep, fmtDiv, fmtSignedDiv, fmtSmartPrice } from "~/lib/api";
 
 interface CraftFlowDiagramProps {
   steps: FlowStep[];
@@ -20,16 +20,68 @@ const KIND_TAG: Record<FlowStep["kind"], string> = {
 export const CraftFlowDiagram: Component<CraftFlowDiagramProps> = (props) => {
   const [layout, setLayout] = createSignal<FlowLayout>("horizontal");
   const [dragging, setDragging] = createSignal(false);
+  // Optional user-entered live Trade2 floor (in Divines) per stepNum to test exact skip savings instantly.
+  const [customPrices, setCustomPrices] = createSignal<Record<number, number>>({});
+
+  // Reset inline stage price overrides whenever the recipe/strategy steps change.
+  createEffect(() => {
+    void props.steps;
+    setCustomPrices({});
+  });
 
   let scrollerRef: HTMLDivElement | undefined;
   let dragStartX = 0;
   let dragStartScroll = 0;
 
+  function effectiveMarketDiv(step: FlowStep): number {
+    const custom = customPrices()[step.stepNum];
+    if (typeof custom === "number" && Number.isFinite(custom) && custom > 0) {
+      return custom;
+    }
+    return step.estMarketDiv ?? 0;
+  }
+
+  function effectiveSavingsDiv(step: FlowStep): number {
+    const stageCost = step.stageCostDiv ?? 0;
+    const market = effectiveMarketDiv(step);
+    if (stageCost <= 0 || market <= 0) return 0;
+    return stageCost - market;
+  }
+
+  function handleCustomStagePrice(stepNum: number, raw: string) {
+    const n = Number(raw.replace(",", "."));
+    setCustomPrices((prev) => {
+      const next = { ...prev };
+      if (!Number.isFinite(n) || n <= 0) {
+        delete next[stepNum];
+      } else {
+        next[stepNum] = n;
+      }
+      return next;
+    });
+  }
+
+  // Highlight the highest-savings intermediate stage where buying a semi-finished base beats crafting from Step 1.
+  const bestSkipStage = createMemo(() => {
+    let best: { step: FlowStep; market: number; savings: number; totalWithSkip: number } | null = null;
+    for (let i = 1; i < props.steps.length - 1; i++) {
+      const st = props.steps[i];
+      if (st.kind === "omen" || st.kind === "finish" || !st.tradeUrl) continue;
+      const market = effectiveMarketDiv(st);
+      const savings = effectiveSavingsDiv(st);
+      if (market <= 0 || savings <= 0.15) continue;
+      const totalWithSkip = market + (st.remainingCostDiv ?? 0);
+      if (!best || savings > best.savings) {
+        best = { step: st, market, savings, totalWithSkip };
+      }
+    }
+    return best;
+  });
+
   function onMouseDown(e: MouseEvent) {
     if (layout() === "vertical" || !scrollerRef) return;
-    // Do not hijack clicks on links or buttons inside nodes.
     const target = e.target as HTMLElement | null;
-    if (target?.closest("a, button, input, select")) return;
+    if (target?.closest("a, button, input, select, label")) return;
     setDragging(true);
     dragStartX = e.pageX;
     dragStartScroll = scrollerRef.scrollLeft;
@@ -53,6 +105,34 @@ export const CraftFlowDiagram: Component<CraftFlowDiagramProps> = (props) => {
 
   return (
     <div class="fc-shell">
+      <Show when={bestSkipStage()}>
+        {(pick) => (
+          <div class="fc-skip-banner">
+            <div class="fc-skip-banner-text">
+              <strong>Точка входа с экономией (Шаг {String(pick().step.stepNum).padStart(2, "0")}):</strong>{" "}
+              покупка заготовки за{" "}
+              <strong>{fmtSmartPrice(pick().market, props.divToChaos, props.divToExalted)}</strong>{" "}
+              вместо крафта с нуля (~{fmtDiv(pick().step.stageCostDiv ?? 0)}) экономит{" "}
+              <strong class="val-profit">{fmtSignedDiv(pick().savings)}</strong>{" "}
+              • докрафт отсюда ~{fmtDiv(pick().step.remainingCostDiv ?? 0)} (итого ~{fmtDiv(pick().totalWithSkip)})
+            </div>
+            <Show when={pick().step.tradeUrl}>
+              {(url) => (
+                <a
+                  class="fc-trade-btn"
+                  href={url()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={pick().step.tradeHintRu}
+                >
+                  {pick().step.tradeLabelRu || "Trade2 ↗"}
+                </a>
+              )}
+            </Show>
+          </div>
+        )}
+      </Show>
+
       <div class="fc-toolbar">
         <div class="fc-legend" aria-label="Условные обозначения блок-схемы">
           <span class="fc-leg-item">
@@ -139,7 +219,11 @@ export const CraftFlowDiagram: Component<CraftFlowDiagramProps> = (props) => {
           <For each={props.steps}>
             {(step, idx) => {
               const isLast = () => idx() === props.steps.length - 1;
+              const isIntermediate = () => idx() > 0 && !isLast() && step.kind !== "omen" && Boolean(step.tradeUrl);
               const hasBranch = () => Boolean(step.onFailRu);
+              const marketDiv = () => effectiveMarketDiv(step);
+              const savingsDiv = () => effectiveSavingsDiv(step);
+              const totalIfBought = () => marketDiv() + (step.remainingCostDiv ?? 0);
 
               return (
                 <div class="fc-unit" role="listitem">
@@ -199,6 +283,59 @@ export const CraftFlowDiagram: Component<CraftFlowDiagramProps> = (props) => {
                         </div>
                       </Show>
 
+                      {/* Intermediate stage buyout vs craft-from-scratch economics */}
+                      <Show when={isIntermediate()}>
+                        <div class="fc-econ-box">
+                          <div class="fc-econ-row">
+                            <span class="fc-econ-k">Крафт с нуля / Докрафт</span>
+                            <span class="fc-econ-v">
+                              {fmtDiv(step.stageCostDiv ?? 0)} / {fmtDiv(step.remainingCostDiv ?? 0)}
+                            </span>
+                          </div>
+                          <div class="fc-econ-row fc-econ-input-row">
+                            <span class="fc-econ-k" title={step.marketBasisRu}>
+                              Заготовка (МВ, Бож.)
+                            </span>
+                            <input
+                              class="fc-stage-price-in"
+                              type="text"
+                              inputmode="decimal"
+                              aria-label={`Цена заготовки шага ${step.stepNum} в Божественных`}
+                              placeholder={(step.estMarketDiv ?? 0).toFixed(2)}
+                              value={customPrices()[step.stepNum] ?? ""}
+                              onInput={(e) => handleCustomStagePrice(step.stepNum, e.currentTarget.value)}
+                            />
+                          </div>
+                          <div
+                            class="fc-econ-verdict"
+                            classList={{
+                              "fc-econ-save": savingsDiv() > 0.05,
+                              "fc-econ-cost": savingsDiv() < -0.05
+                            }}
+                          >
+                            <Show
+                              when={savingsDiv() > 0.05}
+                              fallback={
+                                <Show
+                                  when={savingsDiv() < -0.05}
+                                  fallback={<span>≈ В ноль (брать до {fmtDiv(step.breakEvenBuyDiv ?? 0)})</span>}
+                                >
+                                  <span>
+                                    Самому дешевле на {fmtDiv(Math.abs(savingsDiv()))} • брать до{" "}
+                                    {fmtDiv(step.breakEvenBuyDiv ?? 0)}
+                                  </span>
+                                </Show>
+                              }
+                            >
+                              <span>
+                                Купить дешевле на <strong>{fmtSignedDiv(savingsDiv())}</strong> (итого{" "}
+                                {fmtDiv(totalIfBought())})
+                              </span>
+                            </Show>
+                          </div>
+                        </div>
+                      </Show>
+
                       <Show when={step.tradeUrl || (step.stageCostDiv ?? 0) > 0}>
                         <div class="fc-node-foot">
                           <Show
@@ -207,9 +344,11 @@ export const CraftFlowDiagram: Component<CraftFlowDiagramProps> = (props) => {
                           >
                             <span
                               class="fc-stage-cost"
-                              title="Примерные накопленные затраты EV от старта до этого этапа"
+                              title="Порог выгодной покупки: брать готовую заготовку на Trade2, если дешевле этой суммы"
                             >
-                              ~{fmtDiv(step.stageCostDiv ?? 0)} до этапа
+                              {isIntermediate()
+                                ? `Порог: до ${fmtDiv(step.breakEvenBuyDiv ?? 0)}`
+                                : `~${fmtDiv(step.stageCostDiv ?? 0)} до этапа`}
                             </span>
                           </Show>
                           <Show when={step.tradeUrl}>
@@ -219,7 +358,7 @@ export const CraftFlowDiagram: Component<CraftFlowDiagramProps> = (props) => {
                                 href={url()}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                title={step.tradeHintRu || "Проверить на Trade2 (Мгновенный выкуп) — возможно, выгоднее купить сразу с этого этапа"}
+                                title={step.tradeHintRu || "Проверить на Trade2 (Мгновенный выкуп)"}
                               >
                                 {step.tradeLabelRu || "Trade2 ↗"}
                               </a>

@@ -24,10 +24,15 @@ type FlowStep struct {
 	ActionRu       string        `json:"actionRu"`
 	CurrencyKey    string        `json:"currencyKey,omitempty"`
 	CurrencyRu     string        `json:"currencyRu"`
-	QtyLabel       string        `json:"qtyLabel,omitempty"`
-	UnitPriceDiv   float64       `json:"unitPriceDiv,omitempty"`
-	StageCostDiv   float64       `json:"stageCostDiv,omitempty"`
-	ImageURL       string        `json:"imageUrl,omitempty"`
+	QtyLabel         string        `json:"qtyLabel,omitempty"`
+	UnitPriceDiv     float64       `json:"unitPriceDiv,omitempty"`
+	StageCostDiv     float64       `json:"stageCostDiv,omitempty"`
+	RemainingCostDiv float64       `json:"remainingCostDiv,omitempty"`
+	EstMarketDiv     float64       `json:"estMarketDiv,omitempty"`
+	SavingsDiv       float64       `json:"savingsDiv,omitempty"`
+	BreakEvenBuyDiv  float64       `json:"breakEvenBuyDiv,omitempty"`
+	MarketBasisRu    string        `json:"marketBasisRu,omitempty"`
+	ImageURL         string        `json:"imageUrl,omitempty"`
 	DetailRu       string        `json:"detailRu,omitempty"`
 	ExpectedModsRu string        `json:"expectedModsRu,omitempty"`
 	TradeURL       string        `json:"tradeUrl,omitempty"`
@@ -352,12 +357,14 @@ func buildCraftFlow(
 	league string,
 	bp catalog.CraftBlueprint,
 	v catalog.StrategyVariant,
+	floor market.TradeFloorSnapshot,
 	baseCostDiv float64,
-	sellFloorDiv float64,
+	meanNetCostDiv float64,
 	prices map[string]float64,
 	images map[string]string,
 	curDefs map[string]catalog.CurrencyDef,
 ) []FlowStep {
+	sellFloorDiv := floor.SellFloorDiv
 	priceOf := func(k string) float64 {
 		if k == "" {
 			return 0
@@ -393,7 +400,21 @@ func buildCraftFlow(
 	fracturedSoFar := meta.hasFracBase
 	cumCost := 0.0
 
+	// Remember the highest exit sale value reported in the variant for realistic intermediate valuation.
+	bestExitDiv := 0.0
+	for _, op := range v.Ops {
+		if op.ExitValueDiv > bestExitDiv {
+			bestExitDiv = op.ExitValueDiv
+		}
+	}
+
+	type stepMeta struct {
+		role     string
+		rawCum   float64
+		exitHint float64
+	}
 	steps := make([]FlowStep, 0, len(v.Ops)*2+2)
+	metas := make([]stepMeta, 0, len(v.Ops)*2+2)
 	add := func(st FlowStep, opKind catalog.SimRuleKind, role string, addCost float64) {
 		cumCost += addCost
 		st.StepNum = len(steps) + 1
@@ -414,6 +435,7 @@ func buildCraftFlow(
 			}
 		}
 		steps = append(steps, st)
+		metas = append(metas, stepMeta{role: role, rawCum: cumCost, exitHint: bestExitDiv})
 	}
 
 	for _, op := range v.Ops {
@@ -804,7 +826,140 @@ func buildCraftFlow(
 		DetailRu:     bp.TargetSpecRu,
 	}, "", "finish", 0)
 
+	// Normalize cumulative stage costs against the actual Monte Carlo MeanNetCostDiv so
+	// StageCostDiv + RemainingCostDiv reconciles cleanly, then compute intermediate market estimates & savings.
+	rawTotal := cumCost
+	scale := 1.0
+	if rawTotal > 0 && meanNetCostDiv > 0 {
+		scale = meanNetCostDiv / rawTotal
+	}
+	for i := range steps {
+		role := metas[i].role
+		if steps[i].Kind == "finish" {
+			steps[i].StageCostDiv = round2(meanNetCostDiv)
+			steps[i].RemainingCostDiv = 0
+			steps[i].EstMarketDiv = round2(sellFloorDiv)
+			steps[i].SavingsDiv = 0
+			steps[i].BreakEvenBuyDiv = 0
+			continue
+		}
+		stageCost := metas[i].rawCum * scale
+		if i == 0 {
+			stageCost = baseCostDiv
+		}
+		if stageCost > meanNetCostDiv && meanNetCostDiv > 0 {
+			stageCost = meanNetCostDiv
+		}
+		rem := meanNetCostDiv - stageCost
+		if rem < 0 {
+			rem = 0
+		}
+		steps[i].StageCostDiv = round2(stageCost)
+		steps[i].RemainingCostDiv = round2(rem)
+
+		if role == "omen" {
+			continue
+		}
+		est, basis := estimateStageMarketDiv(role, floor, baseCostDiv, stageCost, sellFloorDiv, bestExitDiv, i == 0)
+		steps[i].EstMarketDiv = round2(est)
+		steps[i].BreakEvenBuyDiv = round2(stageCost)
+		steps[i].MarketBasisRu = basis
+		if i > 0 && est > 0 {
+			steps[i].SavingsDiv = round2(stageCost - est)
+		}
+	}
+
 	return steps
+}
+
+// estimateStageMarketDiv estimates the realistic Trade2 Instant Buyout floor for an intermediate base at a given craft stage.
+func estimateStageMarketDiv(
+	role string,
+	floor market.TradeFloorSnapshot,
+	baseCostDiv float64,
+	stageCostDiv float64,
+	sellFloorDiv float64,
+	exitHintDiv float64,
+	isFirst bool,
+) (float64, string) {
+	if isFirst {
+		if role == "base_white" {
+			return baseCostDiv, "Текущая цена белой базы"
+		}
+		return baseCostDiv, "Текущая цена заготовки"
+	}
+	clampSell := func(v float64) float64 {
+		if sellFloorDiv > 0 && v > sellFloorDiv*0.95 {
+			return sellFloorDiv * 0.92
+		}
+		if v < baseCostDiv {
+			return baseCostDiv
+		}
+		return v
+	}
+
+	switch role {
+	case "magic_transmute", "magic_aug":
+		// Magic starter base with 1 target T1/T2 mod typically trades around 35-65% of rare prep base or 75% of rolling EV.
+		est := stageCostDiv * 0.85
+		if floor.PrepBaseDiv > baseCostDiv*2 {
+			est = math.Min(est, floor.PrepBaseDiv*0.65)
+		}
+		return clampSell(est), "Оценка синей базы с 1× Т1 модом"
+
+	case "magic_regal":
+		if floor.PrepBaseDiv > 0 && floor.PrepBaseDiv > baseCostDiv {
+			return clampSell(floor.PrepBaseDiv), "Цена готовой редкой заготовки (МВ)"
+		}
+		return clampSell(stageCostDiv * 0.82), "Оценка редкой заготовки с Т1 модом"
+
+	case "quality", "sockets":
+		return clampSell(stageCostDiv * 0.95), "База с 20% качества / гнёздами"
+
+	case "fracture":
+		// Already-fractured bases on Trade2 often trade at ~70–80% of self-fracturing EV due to natural drops & off-meta hits.
+		est := stageCostDiv * 0.76
+		if floor.PrepBaseDiv > 0 && est < floor.PrepBaseDiv*1.25 {
+			est = math.Min(stageCostDiv*0.85, floor.PrepBaseDiv*1.6)
+		}
+		return clampSell(est), "Оценка готового раскола на Trade2"
+
+	case "chaos":
+		// 2-mod intermediate base (fractured + 2nd T1/T2): high variance step, market listings trade ~78% of average Chaos EV.
+		est := stageCostDiv * 0.78
+		if exitHintDiv > 0 && exitHintDiv < sellFloorDiv*0.7 {
+			est = math.Min(est, exitHintDiv*0.85)
+		}
+		return clampSell(est), "Оценка 2-модного полуфабриката"
+
+	case "forgemark":
+		return clampSell(stageCostDiv * 0.85), "Оценка базы с кузнечной меткой"
+
+	case "essence":
+		est := stageCostDiv * 0.82
+		if exitHintDiv > 0 && exitHintDiv < sellFloorDiv*0.65 {
+			est = math.Min(est, exitHintDiv*0.75)
+		}
+		return clampSell(est), "Оценка базы уже с Сущностью"
+
+	case "alloy":
+		// +6 wand after Celestial Alloy trades right near the sell floor (before Desecration).
+		if exitHintDiv > 0 {
+			return clampSell(exitHintDiv), "Рыночное дно базового +6 жезла"
+		}
+		return clampSell(sellFloorDiv * 0.85), "Оценка базы уже с +6"
+
+	case "desecrate":
+		// Pre-finish desecrated item trades near intermediate exit value or ~82% of sell floor.
+		if exitHintDiv > 0 && exitHintDiv < sellFloorDiv*0.9 {
+			return clampSell(math.Max(exitHintDiv, stageCostDiv*0.80)), "По рынку полуфабрикатов после Бездны"
+		}
+		return clampSell(math.Min(stageCostDiv*0.88, sellFloorDiv*0.84)), "Оценка полуфабриката после Бездны"
+
+	case "whittle", "exalt_finish":
+		return clampSell(sellFloorDiv * 0.94), "Почти готовый предмет (до финиша)"
+	}
+	return clampSell(stageCostDiv * 0.85), "Расчётная оценка этапа"
 }
 
 func maxInt(a, b int) int {

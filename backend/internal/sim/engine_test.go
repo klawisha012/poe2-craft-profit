@@ -55,19 +55,61 @@ func TestEvaluateAllDeterministicAndSorted(t *testing.T) {
 	}
 }
 
-func TestBootsRareBaseBeatsExpensiveWhiteBase(t *testing.T) {
+func TestBootsWhiteT3BeatsRibDesecratePerCraftOfExile(t *testing.T) {
 	snap := mockSnapshot()
 	evals := EvaluateAll(snap, 3000, 0, 99)
 	for _, e := range evals {
 		if e.ID != "boots_horror_2sock" {
 			continue
 		}
-		if e.Best.VariantID != "boots_rare_res_base" {
-			t.Fatalf("expected rare 1-5c boots strategy to beat 7-8c white base, got %s", e.Best.VariantID)
+		// Craft of Exile Conquerors 1.0.0 exact weights: 35% MS is 1000/2000 (50%) of ilvl 70+ boot prefixes,
+		// whereas Ancient Rib (minLvl 40) is only 1000/17000 (30.5% with Echoes) -> white T3 wins!
+		if e.Best.VariantID != "boots_white_t3" {
+			t.Fatalf("expected white T3 boots (50%% ilvl70+ MS prefix pool) to beat Rib desecrate, got %s", e.Best.VariantID)
 		}
 		return
 	}
 	t.Fatal("boots_horror_2sock not found")
+}
+
+func TestSolarPrepBeatsChaosSpamPerCraftOfExile(t *testing.T) {
+	snap := mockSnapshot()
+	evals := EvaluateAll(snap, 2000, 0, 55)
+	for _, e := range evals {
+		if e.ID != "solar_amulet_4" {
+			continue
+		}
+		// Craft of Exile Conquerors 1.0.0: +3 Melee weight is 100/54900 (0.18% suffix), so prep +3 beats Greater Chaos spam.
+		if e.Best.VariantID != "solar_prep_melee3" {
+			t.Fatalf("expected solar_prep_melee3 to beat Greater Chaos spam, got %s", e.Best.VariantID)
+		}
+		return
+	}
+	t.Fatal("solar_amulet_4 not found")
+}
+
+func TestStageSkipValuationReconciles(t *testing.T) {
+	snap := mockSnapshot()
+	evals := EvaluateAll(snap, 1000, 0, 77)
+	for _, e := range evals {
+		if len(e.ValuableMods) == 0 {
+			t.Fatalf("craft %s has empty ValuableMods", e.ID)
+		}
+		for _, st := range e.Best.Flow {
+			if st.Kind == "omen" || st.Kind == "finish" {
+				continue
+			}
+			sum := st.StageCostDiv + st.RemainingCostDiv
+			diff := sum - e.Best.MeanNetCostDiv
+			if diff < -0.05 || diff > 0.05 {
+				t.Fatalf("craft %s step %d cost does not reconcile: stage %.2f + rem %.2f = %.2f vs ev %.2f",
+					e.ID, st.StepNum, st.StageCostDiv, st.RemainingCostDiv, sum, e.Best.MeanNetCostDiv)
+			}
+			if st.TradeURL == "" {
+				t.Fatalf("craft %s step %d missing stage TradeURL", e.ID, st.StepNum)
+			}
+		}
+	}
 }
 
 func TestTrapsAreDynamicNotHardcoded(t *testing.T) {

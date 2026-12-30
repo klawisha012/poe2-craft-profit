@@ -43,9 +43,9 @@ func extraMarketBlueprints() []CraftBlueprint {
 						{Kind: RuleBuyPreparedBase, LabelRu: "Покупка заготовки арбалета с Т1 уроном"},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20% качества + 2 гнезда", CurrencyKey: "whetstone", Qty: 20, AuxCurrencyKey: "artificer"},
 						{Kind: RuleFracture, LabelRu: "Раскалывающая сфера (1/4 в Т1)", CurrencyKey: "fracture", SuccessProb: 0.25, MaxRetries: 6, ExitValueDiv: 0.8, ExitProb: 0.35},
-						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 2-го префикса урона", CurrencyKey: "greater_chaos", SuccessProb: 0.06, MaxRetries: 35},
+						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 2-го префикса урона (CoE ~4.5%)", CurrencyKey: "greater_chaos", SuccessProb: 0.045, MaxRetries: 45},
 						{Kind: RuleCrystalEssence, LabelRu: "Кристаллизация правши + Соверш. сущность спешки", CurrencyKey: "perf_ess_haste", OmenKey: "omen_dex_crystal", Qty: 1, SuccessProb: 1.0},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древняя челюсть", CurrencyKey: "ancient_jawbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.62, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 4.5, ExitProb: 0.5},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древняя челюсть (CoE ~38%)", CurrencyKey: "ancient_jawbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.38, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 4.5, ExitProb: 0.5},
 					},
 					StepsRu: []StrategyStepDesc{
 						{TitleRu: "Шаг 1. Раскол Т1 префикса + 2-й префикс хаосами", DetailRu: "Фиксируем Т1 урон Раскалывающей сферой и крутим 2-й префикс Большой сферой хаоса.", OrbsRu: []string{"Раскалывающая сфера", "Большая сфера хаоса"}},
@@ -92,9 +92,9 @@ func extraMarketBlueprints() []CraftBlueprint {
 						{Kind: RuleBuyPreparedBase, LabelRu: "Покупка заготовки посоха с Т1"},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20% качества + 2 гнезда", CurrencyKey: "whetstone", Qty: 20, AuxCurrencyKey: "artificer"},
 						{Kind: RuleFracture, LabelRu: "Раскалывающая сфера (1/4)", CurrencyKey: "fracture", SuccessProb: 0.25, MaxRetries: 6, ExitValueDiv: 0.8, ExitProb: 0.35},
-						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 2-го префикса", CurrencyKey: "greater_chaos", SuccessProb: 0.055, MaxRetries: 35},
+						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 2-го префикса (CoE ~4.5%)", CurrencyKey: "greater_chaos", SuccessProb: 0.045, MaxRetries: 45},
 						{Kind: RuleCrystalEssence, LabelRu: "Кристаллизация правши + Соверш. сущность спешки", CurrencyKey: "perf_ess_haste", OmenKey: "omen_dex_crystal", Qty: 1, SuccessProb: 1.0},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древняя челюсть", CurrencyKey: "ancient_jawbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.60, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 5.5, ExitProb: 0.55},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древняя челюсть (CoE ~38%)", CurrencyKey: "ancient_jawbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.38, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 5.5, ExitProb: 0.55},
 					},
 					StepsRu: []StrategyStepDesc{
 						{TitleRu: "Шаг 1. Раскол Т1 и 2-й префикс", DetailRu: "Фиксируем Т1 урон Раскалывающей сферой, затем Большая сфера хаоса до 2-го урона.", OrbsRu: []string{"Раскалывающая сфера", "Большая сфера хаоса"}},
@@ -146,8 +146,8 @@ func extraMarketBlueprints() []CraftBlueprint {
 						{Kind: RuleBuyPreparedBase, LabelRu: "Покупка заготовки +4 Приспешников"},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20× Резец арканиста", CurrencyKey: "etcher", Qty: 20},
 						{Kind: RuleFracture, LabelRu: "Раскалывающая сфера (1/4 в +4 Приспешников)", CurrencyKey: "fracture", SuccessProb: 0.25, MaxRetries: 6, ExitValueDiv: 0.9, ExitProb: 0.4},
-						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 45%+ Духа", CurrencyKey: "greater_chaos", SuccessProb: 0.05, MaxRetries: 40},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия правши + Отголоски + Древняя челюсть (аура союзников)", CurrencyKey: "ancient_jawbone", OmenKey: "omen_dex_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.65, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 5.0, ExitProb: 0.5},
+						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 45%+ Духа (CoE: 2.6% префикс → ~1.5%/сфера)", CurrencyKey: "greater_chaos", SuccessProb: 0.015, MaxRetries: 90},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия правши + Отголоски + Древняя челюсть (аура союзников)", CurrencyKey: "ancient_jawbone", OmenKey: "omen_dex_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.45, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 5.0, ExitProb: 0.5},
 					},
 					StepsRu: []StrategyStepDesc{
 						{TitleRu: "Шаг 1. Раскол +4..5 Приспешников", DetailRu: "Ловим раскол в +4..5 к приспешникам, затем крутим 45%+ Духа Большой сферой хаоса.", OrbsRu: []string{"Раскалывающая сфера", "Большая сфера хаоса"}},
@@ -196,7 +196,7 @@ func extraMarketBlueprints() []CraftBlueprint {
 					BaseQueryKey: "prepared",
 					Ops: []SimOp{
 						{Kind: RuleBuyPreparedBase, LabelRu: "Покупка базы скипетра"},
-						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 45%+ Духа", CurrencyKey: "greater_chaos", SuccessProb: 0.055, MaxRetries: 35},
+						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 45%+ Духа (CoE ~1.5%/сфера)", CurrencyKey: "greater_chaos", SuccessProb: 0.015, MaxRetries: 90},
 					},
 					StepsRu: []StrategyStepDesc{
 						{TitleRu: "Прокрутка Большим хаосом", DetailRu: "Проверяем себестоимость поимки 45%+ Духа против реального дна рынка.", OrbsRu: []string{"Большая сфера хаоса"}},
@@ -332,16 +332,16 @@ func extraMarketBlueprints() []CraftBlueprint {
 			Variants: []StrategyVariant{
 				{
 					ID:           "tiara_600_white_rib",
-					NameRu:       "Белая база + Т3 Превращение + Раскол + Хаосы + Древнее ребро",
-					SummaryRu:    "Т3 проклик до Т1 ЭЩ → раскол → 2-й Т1 ЭЩ хаосом → 3-й префикс Древним ребром + Неизлечимая шкура на суффиксы.",
+					NameRu:       "Белая база + Т2 Превращение (CoE: Т1 ЭЩ ур.60–65!) + Раскол + Хаосы + Ребро",
+					SummaryRu:    "По Craft of Exile Т1 % ЭЩ (ур.65) и плоский ЭЩ (ур.60) НЕ падают с Т3 Превращения (мин. ур.70) — пробиваем дешёвым Т2 Превращением (ур.44+)!",
 					BaseModeRu:   "Белая база (~1 Хаос)",
 					BaseQueryKey: "white",
 					Ops: []SimOp{
-						{Kind: RuleRollMagicBase, LabelRu: "Белый шлем + Т3 Превращение + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.14, MaxRetries: 25},
+						{Kind: RuleRollMagicBase, LabelRu: "Белый шлем + Т2 Превращение (ур.44+ ловит Т1 ЭЩ ур.60–65!) + Т2 Усиление + Т2 Царей", CurrencyKey: "greater_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.28, MaxRetries: 20},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20× Деталь доспеха + гнёзда", CurrencyKey: "scrap", Qty: 20, AuxCurrencyKey: "artificer"},
 						{Kind: RuleFracture, LabelRu: "Раскалывающая сфера (1/4 в Т1 ЭЩ)", CurrencyKey: "fracture", SuccessProb: 0.25, MaxRetries: 6},
-						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 2-го Т1 ЭЩ", CurrencyKey: "greater_chaos", SuccessProb: 0.055, MaxRetries: 40},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро (3-й префикс ЭЩ)", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.62, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 4.0, ExitProb: 0.5},
+						{Kind: RuleChaosRollMod, LabelRu: "Большая сфера хаоса до 2-го Т1 ЭЩ (CoE: 29.6% префикс → ~14%/сфера)", CurrencyKey: "greater_chaos", SuccessProb: 0.14, MaxRetries: 25},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро (3-й префикс ЭЩ, CoE ~58%)", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.58, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 4.0, ExitProb: 0.5},
 						{Kind: RuleForgemark, LabelRu: "Неизлечимая шкура на суффиксы (резисты/редкость)", CurrencyKey: "incurable_hide", SuccessProb: 0.80, MaxRetries: 2},
 					},
 					StepsRu: []StrategyStepDesc{
@@ -386,7 +386,7 @@ func extraMarketBlueprints() []CraftBlueprint {
 					BaseModeRu:   "Белая база (~1 Хаос)",
 					BaseQueryKey: "white",
 					Ops: []SimOp{
-						{Kind: RuleRollMagicBase, LabelRu: "Белый шлем + Т3 Превращение + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.24, MaxRetries: 15},
+						{Kind: RuleRollMagicBase, LabelRu: "Белый шлем + Т2 Превращение (ур.44+ для ЭЩ) + Т2 Усиление + Т2 Царей", CurrencyKey: "greater_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.30, MaxRetries: 15},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20× Деталь доспеха", CurrencyKey: "scrap", Qty: 20},
 						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.72, MaxRetries: 1, UseLightReset: false},
 					},
@@ -431,9 +431,9 @@ func extraMarketBlueprints() []CraftBlueprint {
 					BaseModeRu:   "Белая база (~15 Возв.)",
 					BaseQueryKey: "white",
 					Ops: []SimOp{
-						{Kind: RuleRollMagicBase, LabelRu: "Белый нагрудник + Т3 Превращение + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.20, MaxRetries: 20},
+						{Kind: RuleRollMagicBase, LabelRu: "Белый нагрудник + Т3 Превращение (CoE: 54.9% префиксов — Т1 ЭЩ!) + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.38, MaxRetries: 15},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20× Деталь доспеха + 2 гнезда", CurrencyKey: "scrap", Qty: 20, AuxCurrencyKey: "artificer"},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро (3-й префикс ЭЩ)", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.65, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 4.0, ExitProb: 0.5},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро (3-й префикс ЭЩ, CoE ~60%)", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.60, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 4.0, ExitProb: 0.5},
 						{Kind: RuleForgemark, LabelRu: "Неизлечимая шкура (суффиксы резистов)", CurrencyKey: "incurable_hide", SuccessProb: 0.80, MaxRetries: 2},
 					},
 					StepsRu: []StrategyStepDesc{
@@ -483,9 +483,9 @@ func extraMarketBlueprints() []CraftBlueprint {
 					BaseModeRu:   "Белый фокус (~10 Возв.)",
 					BaseQueryKey: "white",
 					Ops: []SimOp{
-						{Kind: RuleRollMagicBase, LabelRu: "Белый фокус + Т3 Превращение + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.22, MaxRetries: 16},
+						{Kind: RuleRollMagicBase, LabelRu: "Белый фокус + Т3 Превращение (CoE: 66.7% префиксов — Т1 ЭЩ!) + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.42, MaxRetries: 12},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20× Деталь доспеха", CurrencyKey: "scrap", Qty: 20},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро (3-й префикс ЭЩ)", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.68, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 2.5, ExitProb: 0.55},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древнее ребро (3-й префикс ЭЩ, CoE ~62%)", CurrencyKey: "ancient_rib", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.62, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 2.5, ExitProb: 0.55},
 						{Kind: RuleForgemark, LabelRu: "Неизлечимая шкура (резисты/скорость чар)", CurrencyKey: "incurable_hide", SuccessProb: 0.78, MaxRetries: 2},
 					},
 					StepsRu: []StrategyStepDesc{
@@ -536,8 +536,8 @@ func extraMarketBlueprints() []CraftBlueprint {
 					BaseModeRu:   "Белый колчан (~10 Возв.)",
 					BaseQueryKey: "white",
 					Ops: []SimOp{
-						{Kind: RuleRollMagicBase, LabelRu: "Белый колчан + Т3 Превращение + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.18, MaxRetries: 20},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия + Отголоски + Древняя челюсть (урон/ск. атаки)", CurrencyKey: "ancient_jawbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.62, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 1.5, ExitProb: 0.45},
+						{Kind: RuleRollMagicBase, LabelRu: "Белый колчан + Т3 Превращение (CoE: 42.9% префиксов — урон луком / Т1 физ.!)", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.34, MaxRetries: 15},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия + Отголоски + Древняя челюсть (урон/ск. атаки, CoE ~35%)", CurrencyKey: "ancient_jawbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.35, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 1.5, ExitProb: 0.45},
 						{Kind: RuleForgemark, LabelRu: "Багровое железо на суффикс", CurrencyKey: "sanguine_iron", SuccessProb: 0.78, MaxRetries: 1},
 					},
 					StepsRu: []StrategyStepDesc{
@@ -643,7 +643,7 @@ func extraMarketBlueprints() []CraftBlueprint {
 					Ops: []SimOp{
 						{Kind: RuleBuyPreparedBase, LabelRu: "Покупка заготовки +3 к чарам"},
 						{Kind: RuleForgemark, LabelRu: "Янтарное золото на мусорный мод", CurrencyKey: "auric_gold", SuccessProb: 0.72, MaxRetries: 2},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древняя ключица (45+ Духа)", CurrencyKey: "ancient_collarbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.52, MaxRetries: 2, UseLightReset: false, ExitValueDiv: 7.0, ExitProb: 0.6},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия левши + Отголоски + Древняя ключица (45+ Духа, CoE 14.4%)", CurrencyKey: "ancient_collarbone", OmenKey: "omen_sin_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.15, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 10.0, ExitProb: 0.75},
 						{Kind: RuleWhittlingFinish, LabelRu: "Срезание + Возвышение до 50%+ резистов", CurrencyKey: "omen_whittling", AuxCurrencyKey: "chaos", OmenKey: "omen_dex_exalt", Qty: 1, SuccessProb: 0.72},
 					},
 					StepsRu: []StrategyStepDesc{
@@ -697,7 +697,7 @@ func extraMarketBlueprints() []CraftBlueprint {
 					Ops: []SimOp{
 						{Kind: RuleBuyPreparedBase, LabelRu: "Покупка заготовки Кольца Разлома 2× Т1"},
 						{Kind: RuleForgemark, LabelRu: "Вечное золото (раскол/переролл бижутерии)", CurrencyKey: "eternal_gold", SuccessProb: 0.60, MaxRetries: 2},
-						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия + Отголоски + Древняя ключица", CurrencyKey: "ancient_collarbone", OmenKey: "omen_dex_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.58, MaxRetries: 2, UseLightReset: false, ExitValueDiv: 6.0, ExitProb: 0.5},
+						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия + Отголоски + Древняя ключица (Физ 15+ CoE 18% / Редк. 15%)", CurrencyKey: "ancient_collarbone", OmenKey: "omen_dex_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.22, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 8.0, ExitProb: 0.65},
 						{Kind: RuleWhittlingFinish, LabelRu: "Срезание + Катализирующее возвышение", CurrencyKey: "omen_whittling", AuxCurrencyKey: "chaos", OmenKey: "omen_cat_exalt", Qty: 1, SuccessProb: 0.72},
 						{Kind: RuleQualityAndCatalyst, LabelRu: "20× Катализатор потрошителя", CurrencyKey: "reaver_catalyst", Qty: 20},
 					},
@@ -800,7 +800,7 @@ func extraMarketBlueprints() []CraftBlueprint {
 					BaseModeRu:   "Белый пояс (~6 Возв.)",
 					BaseQueryKey: "white",
 					Ops: []SimOp{
-						{Kind: RuleRollMagicBase, LabelRu: "Белый пояс + Т3 Превращение + Т2 Усиление + Т2 Царей", CurrencyKey: "perfect_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.24, MaxRetries: 15},
+						{Kind: RuleRollMagicBase, LabelRu: "Белый пояс + Т2 Превращение (CoE: Т1 Жизнь на поясах ниже ур.70 — Т3 не подходит!)", CurrencyKey: "greater_transmute", AuxCurrencyKey: "greater_aug", OmenKey: "greater_regal", SuccessProb: 0.26, MaxRetries: 15},
 						{Kind: RuleAbyssDesecrate, LabelRu: "Некромантия правши + Отголоски + Древнее ребро (резисты)", CurrencyKey: "ancient_rib", OmenKey: "omen_dex_necro", AuxCurrencyKey: "omen_echoes", SuccessProb: 0.65, MaxRetries: 1, UseLightReset: false, ExitValueDiv: 1.0, ExitProb: 0.45},
 						{Kind: RuleForgemark, LabelRu: "Неизлечимая шкура (пояса/броня)", CurrencyKey: "incurable_hide", SuccessProb: 0.78, MaxRetries: 2},
 					},
