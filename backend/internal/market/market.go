@@ -1233,7 +1233,16 @@ func BuildTrade2Payload(queryObj map[string]any) map[string]any {
 			filters[k] = v
 		}
 	}
-	filters["misc_filters"] = map[string]any{"filters": map[string]any{"corrupted": map[string]any{"option": "false"}}}
+	miscFilters := make(map[string]any)
+	if existingMisc, ok := filters["misc_filters"].(map[string]any); ok {
+		if inner, ok := existingMisc["filters"].(map[string]any); ok {
+			for k, v := range inner {
+				miscFilters[k] = v
+			}
+		}
+	}
+	miscFilters["corrupted"] = map[string]any{"option": "false"}
+	filters["misc_filters"] = map[string]any{"filters": miscFilters}
 	filters["trade_filters"] = map[string]any{"filters": map[string]any{"collapse": map[string]any{"option": "true"}}}
 	qCopy["filters"] = filters
 

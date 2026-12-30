@@ -72,6 +72,14 @@ export interface FlowSubStep {
   imageUrl?: string;
 }
 
+export interface ValuableMod {
+  slotRu: string;
+  nameRu: string;
+  targetRu: string;
+  priority: "must" | "high" | "bonus" | string;
+  whyRu: string;
+}
+
 export interface FlowStep {
   stepNum: number;
   kind: "base" | "omen" | "orb" | "decision" | "finish";
@@ -80,8 +88,13 @@ export interface FlowStep {
   currencyRu: string;
   qtyLabel?: string;
   unitPriceDiv?: number;
+  stageCostDiv?: number;
   imageUrl?: string;
   detailRu?: string;
+  expectedModsRu?: string;
+  tradeUrl?: string;
+  tradeLabelRu?: string;
+  tradeHintRu?: string;
   chancePct?: number;
   onSuccessRu?: string;
   onFailRu?: string;
@@ -133,6 +146,7 @@ export interface CraftEvaluation {
   baseFilterHint: string;
   sellTradeUrl?: string;
   baseTradeUrl?: string;
+  valuableMods?: ValuableMod[];
   best: VariantSimResult;
   variants: VariantSimResult[];
   fitsBankroll: boolean;

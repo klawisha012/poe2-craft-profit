@@ -70,9 +70,17 @@ export default function Home() {
   const [sessSavedMsg, setSessSavedMsg] = createSignal("");
   const [nowMs, setNowMs] = createSignal(Date.now());
   const [mobileControlsOpen, setMobileControlsOpen] = createSignal(false);
-  const [mobileInspectorOpen, setMobileInspectorOpen] = createSignal(false);
+  const [craftModalOpen, setCraftModalOpen] = createSignal(false);
 
   attachUiPersistence();
+
+  createEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.style.overflow = craftModalOpen() ? "hidden" : "";
+    onCleanup(() => {
+      document.body.style.overflow = "";
+    });
+  });
 
   onMount(() => {
     const prevLeague = uiState.league;
@@ -90,8 +98,8 @@ export default function Home() {
       void triggerSimulation(restored.floorOverrides, restored.currencyOverrides, false);
     }
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && mobileInspectorOpen()) {
-        setMobileInspectorOpen(false);
+      if (ev.key === "Escape" && craftModalOpen()) {
+        setCraftModalOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -445,11 +453,17 @@ export default function Home() {
     }
   }
 
+  function openCraftModal(craftId: string) {
+    setUiState("selectedCraftId", craftId);
+    setTradeError("");
+    setCraftModalOpen(true);
+  }
+
   function handleRowKeyDown(craftId: string, idx: number, e: KeyboardEvent) {
     const list = visibleCrafts();
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      setUiState("selectedCraftId", craftId);
+      openCraftModal(craftId);
     } else if (e.key === "ArrowDown" && idx + 1 < list.length) {
       e.preventDefault();
       setUiState("selectedCraftId", list[idx + 1].id);
@@ -676,7 +690,7 @@ export default function Home() {
               fallback={<div class="panel" style={{ padding: "1.2rem" }}>Запуск симулятора Монте-Карло…</div>}
             >
               {(d) => (
-                <div class="split-workspace">
+                <div class="crafts-workspace">
                   {/* Mobile sort bar + touch-friendly craft cards (<= 767px) */}
                   <div class="mobile-only-stack">
                     <div class="mobile-sort-bar">
@@ -727,11 +741,7 @@ export default function Home() {
                               selected: selectedCraft()?.id === item.id,
                               "over-bank": uiState.bankroll > 0 && !item.fitsBankroll
                             }}
-                            onClick={() => {
-                              setUiState("selectedCraftId", item.id);
-                              setTradeError("");
-                              setMobileInspectorOpen(true);
-                            }}
+                            onClick={() => openCraftModal(item.id)}
                           >
                             <div class="m-card-head">
                               <div class="m-card-title-col">
@@ -811,7 +821,7 @@ export default function Home() {
                   <div class="panel table-scroll desktop-table-wrap">
                     <table class="ledger-table">
                       <caption>
-                        Нажмите заголовок любого столбца для сортировки. Нажмите строку для просмотра сметы, шагов и ручной правки цен.
+                        Нажмите заголовок любого столбца для сортировки. Нажмите любую строку, чтобы открыть модальное окно с блок-схемой, списком ценных свойств и ссылками на Trade2 по этапам.
                       </caption>
                       <thead>
                         <tr>
@@ -859,10 +869,7 @@ export default function Home() {
                                 selected: selectedCraft()?.id === item.id,
                                 "over-bank": uiState.bankroll > 0 && !item.fitsBankroll
                               }}
-                              onClick={() => {
-                                setUiState("selectedCraftId", item.id);
-                                setTradeError("");
-                              }}
+                              onClick={() => openCraftModal(item.id)}
                               onKeyDown={(e) => handleRowKeyDown(item.id, idx(), e)}
                             >
                               <th scope="row">
@@ -939,49 +946,6 @@ export default function Home() {
                       </Show>
                     </table>
                   </div>
-
-                  <Show when={selectedCraft()}>
-                    {(craft) => (
-                      <div
-                        class="inspector-shell"
-                        classList={{ "mobile-open": mobileInspectorOpen() }}
-                        role={mobileInspectorOpen() ? "dialog" : undefined}
-                        aria-modal={mobileInspectorOpen() ? "true" : undefined}
-                      >
-                        <div class="mobile-inspector-bar">
-                          <button
-                            type="button"
-                            class="btn btn-quiet"
-                            onClick={() => setMobileInspectorOpen(false)}
-                          >
-                            ← К списку
-                          </button>
-                          <span class="mobile-insp-bar-title">
-                            #{craft().rank} {craft().nameRu}
-                          </span>
-                          <span
-                            class="mobile-insp-bar-margin"
-                            classList={{
-                              "val-profit": craft().best.netMarginFloorDiv > 0,
-                              "val-loss": craft().best.netMarginFloorDiv <= 0
-                            }}
-                          >
-                            {fmtSignedDiv(craft().best.netMarginFloorDiv)}
-                          </span>
-                        </div>
-                        <CraftInspector
-                          craft={craft()}
-                          divToChaos={d().divineToChaos}
-                          divToExalted={d().divineToExalted}
-                          simBusy={busy()}
-                          tradeBusy={tradeBusy()}
-                          tradeError={tradeError()}
-                          onApplyOverride={handleFloorOverride}
-                          onRefreshTrade={handleRefreshTrade}
-                        />
-                      </div>
-                    )}
-                  </Show>
                 </div>
               )}
             </Show>
@@ -1264,7 +1228,7 @@ export default function Home() {
                           setUiState("onlyFitsBank", false);
                           setUiState("slotFilter", "Все слоты");
                           setUiState("activeTab", "crafts");
-                          setMobileInspectorOpen(true);
+                          setCraftModalOpen(true);
                         }}
                       >
                         <div class="m-card-head">
@@ -1370,11 +1334,11 @@ export default function Home() {
                         <tr
                           tabindex="0"
                           onClick={() => {
-                            setUiState("selectedCraftId", trap.craftId);
                             setUiState("onlyProfitable", false);
                             setUiState("onlyFitsBank", false);
                             setUiState("slotFilter", "Все слоты");
                             setUiState("activeTab", "crafts");
+                            openCraftModal(trap.craftId);
                           }}
                         >
                           <th scope="row">
@@ -1461,6 +1425,31 @@ export default function Home() {
         </Switch>
       </div>
 
+      {/* Full Craft Recipe & Flowchart Modal (both desktop and phone) */}
+      <Show when={craftModalOpen() && selectedCraft() && data()}>
+        <div
+          class="craft-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Инструкция и блок-схема крафта"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCraftModalOpen(false);
+          }}
+        >
+          <CraftInspector
+            craft={selectedCraft()!}
+            divToChaos={data()!.divineToChaos}
+            divToExalted={data()!.divineToExalted}
+            simBusy={busy()}
+            tradeBusy={tradeBusy()}
+            tradeError={tradeError()}
+            onApplyOverride={handleFloorOverride}
+            onRefreshTrade={handleRefreshTrade}
+            onClose={() => setCraftModalOpen(false)}
+          />
+        </div>
+      </Show>
+
       {/* Fixed thumb-friendly bottom tab bar for phone viewports (<= 767px) */}
       <nav class="mobile-bottom-nav" aria-label="Мобильная навигация">
         <button
@@ -1468,7 +1457,7 @@ export default function Home() {
           class="m-nav-btn"
           classList={{ active: uiState.activeTab === "crafts" }}
           onClick={() => {
-            setMobileInspectorOpen(false);
+            setCraftModalOpen(false);
             setUiState("activeTab", "crafts");
           }}
         >
@@ -1480,7 +1469,7 @@ export default function Home() {
           class="m-nav-btn"
           classList={{ active: uiState.activeTab === "currencies" }}
           onClick={() => {
-            setMobileInspectorOpen(false);
+            setCraftModalOpen(false);
             setUiState("activeTab", "currencies");
           }}
         >
@@ -1492,7 +1481,7 @@ export default function Home() {
           class="m-nav-btn"
           classList={{ active: uiState.activeTab === "traps" }}
           onClick={() => {
-            setMobileInspectorOpen(false);
+            setCraftModalOpen(false);
             setUiState("activeTab", "traps");
           }}
         >
@@ -1504,7 +1493,7 @@ export default function Home() {
           class="m-nav-btn"
           classList={{ active: uiState.activeTab === "settings" }}
           onClick={() => {
-            setMobileInspectorOpen(false);
+            setCraftModalOpen(false);
             setUiState("activeTab", "settings");
           }}
         >

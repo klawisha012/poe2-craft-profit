@@ -64,6 +64,7 @@ type CraftEvaluation struct {
 	BaseFilterHint   string                    `json:"baseFilterHint"`
 	SellTradeURL     string                    `json:"sellTradeUrl,omitempty"`
 	BaseTradeURL     string                    `json:"baseTradeUrl,omitempty"`
+	ValuableMods     []catalog.ValuableMod     `json:"valuableMods"`
 	Best             VariantSimResult          `json:"best"`
 	Variants         []VariantSimResult        `json:"variants"`
 	FitsBankroll     bool                      `json:"fitsBankroll"`
@@ -130,7 +131,7 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 				baseCost = floor.WhiteBaseDiv
 			}
 			res := SimulateVariant(v, baseCost, floor.SellFloorDiv, floor.SellHighDiv, snap.PriceMapDiv, curDefs, trials, seed+uint64(i*97+j*13))
-			res.Flow = buildCraftFlow(v, baseCost, floor.SellFloorDiv, bp.TargetSpecRu, snap.PriceMapDiv, images, curDefs)
+			res.Flow = buildCraftFlow(snap.League, bp, v, baseCost, floor.SellFloorDiv, snap.PriceMapDiv, images, curDefs)
 			variants = append(variants, res)
 			if res.NetMarginFloorDiv > variants[bestIdx].NetMarginFloorDiv {
 				bestIdx = j
@@ -174,6 +175,7 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 			BaseFilterHint:   baseHint,
 			SellTradeURL:     sellURL,
 			BaseTradeURL:     baseURL,
+			ValuableMods:     catalog.ValuableModsFor(bp.ID),
 			Best:             best,
 			Variants:         variants,
 			FitsBankroll:     fits,
