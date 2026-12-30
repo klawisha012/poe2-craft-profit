@@ -1,0 +1,17 @@
+# Environment & local secrets (never commit POESESSID!)
+.env
+.env.*
+!.env.example
+
+# Go
+backend/bin/
+backend/*.exe
+
+# Node / SolidStart
+node_modules/
+frontend/.vinxi/
+frontend/.output/
+frontend/dist/
+
+# Taste Skill temp workspace
+.taste-skill/
