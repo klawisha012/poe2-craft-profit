@@ -16,18 +16,35 @@ export interface CurrencyQuote {
   sparkline?: number[];
   imageUrl?: string;
   source: string;
+  isCoreCraft?: boolean;
 }
 
 export interface TradeFloorSnapshot {
   craftId: string;
+  league?: string;
   whiteBaseDiv: number;
   prepBaseDiv: number;
   sellFloorDiv: number;
   sellHighDiv: number;
   listingsIB: number;
+  isLive: boolean;
   source: string;
   updatedAt: string;
   lastError?: string;
+}
+
+export interface ScanStatus {
+  running: boolean;
+  league: string;
+  total: number;
+  scanned: number;
+  liveCount: number;
+  currentCraftId?: string;
+  currentCraftRu?: string;
+  cooldownUntil?: string;
+  lastError?: string;
+  startedAt?: string;
+  updatedAt: string;
 }
 
 export interface CurrencyUsage {
@@ -72,12 +89,14 @@ export interface VariantSimResult {
 export interface CraftEvaluation {
   id: string;
   rank: number;
+  slotRu: string;
   nameRu: string;
   basesRu: string;
   metaArchetypesRu: string;
   metaDemandPct: number;
   targetSpecRu: string;
   exitRuleRu: string;
+  breakEvenHintRu?: string;
   whiteBaseLabelRu: string;
   prepBaseLabelRu: string;
   floor: TradeFloorSnapshot;
@@ -87,15 +106,22 @@ export interface CraftEvaluation {
   variants: VariantSimResult[];
   fitsBankroll: boolean;
   profitable: boolean;
+  isTrap: boolean;
 }
 
 export interface MarketTrap {
   id: string;
+  craftId: string;
+  slotRu: string;
   nameRu: string;
   floorTextRu: string;
   floorDiv: number;
   estCraftDiv: number;
+  netMarginDiv: number;
+  roiPct: number;
   listingsIB: number;
+  isLive: boolean;
+  source: string;
   reasonRu: string;
   breakEvenRu: string;
 }
@@ -113,6 +139,7 @@ export interface DashboardResponse {
   trials: number;
   bankrollDiv: number;
   simDurationMs: number;
+  scanStatus: ScanStatus;
   crafts: CraftEvaluation[];
   marketTraps: MarketTrap[];
   currencies: CurrencyQuote[];
@@ -185,6 +212,28 @@ export async function saveTradeConfig(poesessid: string): Promise<{ hasPoeSessId
     body: JSON.stringify({ poesessid })
   });
   if (!res.ok) throw new Error(`Ошибка сохранения (${res.status})`);
+  return res.json();
+}
+
+export async function startMarketScan(league: string, force = false): Promise<ScanStatus> {
+  const res = await fetch(`${apiBase()}/api/market/scan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ league, force })
+  });
+  if (!res.ok) throw new Error(`Ошибка запуска скана (${res.status})`);
+  return res.json();
+}
+
+export async function stopMarketScan(): Promise<ScanStatus> {
+  const res = await fetch(`${apiBase()}/api/market/scan/stop`, { method: "POST" });
+  if (!res.ok) throw new Error(`Ошибка остановки скана (${res.status})`);
+  return res.json();
+}
+
+export async function fetchScanStatus(): Promise<ScanStatus> {
+  const res = await fetch(`${apiBase()}/api/market/scan/status`);
+  if (!res.ok) throw new Error(`Ошибка статуса скана (${res.status})`);
   return res.json();
 }
 

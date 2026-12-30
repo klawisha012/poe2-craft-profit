@@ -38,8 +38,8 @@ func TestEvaluateAllDeterministicAndSorted(t *testing.T) {
 	a := EvaluateAll(snap, 2000, 0, 42)
 	b := EvaluateAll(snap, 2000, 0, 42)
 
-	if len(a) != 8 {
-		t.Fatalf("expected 8 blueprints, got %d", len(a))
+	if len(a) < 20 {
+		t.Fatalf("expected full-market catalog (>=20 blueprints), got %d", len(a))
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Best.MeanNetCostDiv != b[i].Best.MeanNetCostDiv {
@@ -68,4 +68,46 @@ func TestBootsRareBaseBeatsExpensiveWhiteBase(t *testing.T) {
 		return
 	}
 	t.Fatal("boots_horror_2sock not found")
+}
+
+func TestTrapsAreDynamicNotHardcoded(t *testing.T) {
+	snap := mockSnapshot()
+	evals := EvaluateAll(snap, 2000, 0, 77)
+	traps := DeriveTraps(evals, snap.DivineToChaos, snap.DivineToExalted)
+
+	if len(traps) == 0 {
+		t.Fatal("expected dynamically detected traps on default market snapshot")
+	}
+
+	// Verify previously dead niche disappears from traps if its market floor rises well above EV.
+	tiara := snap.TradeFloors["tiara_450_es"]
+	tiara.SellFloorDiv = 100.0
+	tiara.SellHighDiv = 120.0
+	tiara.ListingsIB = 100
+	snap.TradeFloors["tiara_450_es"] = tiara
+
+	// And verify a profitable craft turns into a trap if its sell floor crashes below EV.
+	dagger := snap.TradeFloors["dagger_800"]
+	dagger.SellFloorDiv = 5.0
+	dagger.SellHighDiv = 8.0
+	snap.TradeFloors["dagger_800"] = dagger
+
+	evals2 := EvaluateAll(snap, 2000, 0, 77)
+	traps2 := DeriveTraps(evals2, snap.DivineToChaos, snap.DivineToExalted)
+
+	foundTiara, foundDagger := false, false
+	for _, tr := range traps2 {
+		if tr.CraftID == "tiara_450_es" {
+			foundTiara = true
+		}
+		if tr.CraftID == "dagger_800" {
+			foundDagger = true
+		}
+	}
+	if foundTiara {
+		t.Fatal("tiara_450_es should leave traps once sell floor exceeds crafting EV")
+	}
+	if !foundDagger {
+		t.Fatal("dagger_800 should enter traps once sell floor crashes below crafting EV")
+	}
 }

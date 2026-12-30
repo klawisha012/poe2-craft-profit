@@ -6,6 +6,8 @@
 # Go
 backend/bin/
 backend/*.exe
+backend/data/
+data/
 
 # Node / SolidStart
 node_modules/

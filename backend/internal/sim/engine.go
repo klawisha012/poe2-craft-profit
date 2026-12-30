@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"sort"
@@ -43,16 +44,18 @@ type VariantSimResult struct {
 	IsWinner           bool                       `json:"isWinner"`
 }
 
-// CraftEvaluation is the complete ranked card for one meta craft.
+// CraftEvaluation is the complete ranked card for one market craft niche.
 type CraftEvaluation struct {
 	ID               string                    `json:"id"`
 	Rank             int                       `json:"rank"`
+	SlotRu           string                    `json:"slotRu"`
 	NameRu           string                    `json:"nameRu"`
 	BasesRu          string                    `json:"basesRu"`
 	MetaArchetypesRu string                    `json:"metaArchetypesRu"`
 	MetaDemandPct    float64                   `json:"metaDemandPct"`
 	TargetSpecRu     string                    `json:"targetSpecRu"`
 	ExitRuleRu       string                    `json:"exitRuleRu"`
+	BreakEvenHintRu  string                    `json:"breakEvenHintRu,omitempty"`
 	WhiteBaseLabelRu string                    `json:"whiteBaseLabelRu"`
 	PrepBaseLabelRu  string                    `json:"prepBaseLabelRu"`
 	Floor            market.TradeFloorSnapshot `json:"floor"`
@@ -62,6 +65,25 @@ type CraftEvaluation struct {
 	Variants         []VariantSimResult        `json:"variants"`
 	FitsBankroll     bool                      `json:"fitsBankroll"`
 	Profitable       bool                      `json:"profitable"`
+	IsTrap           bool                      `json:"isTrap"`
+}
+
+// MarketTrap is dynamically derived from Monte Carlo EV vs live market prices — never hardcoded.
+type MarketTrap struct {
+	ID           string  `json:"id"`
+	CraftID      string  `json:"craftId"`
+	SlotRu       string  `json:"slotRu"`
+	NameRu       string  `json:"nameRu"`
+	FloorTextRu  string  `json:"floorTextRu"`
+	FloorDiv     float64 `json:"floorDiv"`
+	EstCraftDiv  float64 `json:"estCraftDiv"`
+	NetMarginDiv float64 `json:"netMarginDiv"`
+	ROIPct       float64 `json:"roiPct"`
+	ListingsIB   int     `json:"listingsIB"`
+	IsLive       bool    `json:"isLive"`
+	Source       string  `json:"source"`
+	ReasonRu     string  `json:"reasonRu"`
+	BreakEvenRu  string  `json:"breakEvenRu"`
 }
 
 // EvaluateAll runs automatic Monte Carlo simulations across every blueprint and variant,
@@ -118,14 +140,17 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 		}
 
 		fits := bankrollDiv <= 0 || best.RecommendedBankDiv <= bankrollDiv
+		isTrap := isMarketTrap(best, floor)
 		evals = append(evals, CraftEvaluation{
 			ID:               bp.ID,
+			SlotRu:           bp.SlotRu,
 			NameRu:           bp.NameRu,
 			BasesRu:          bp.BasesRu,
 			MetaArchetypesRu: bp.MetaArchetypesRu,
 			MetaDemandPct:    bp.MetaDemandPct,
 			TargetSpecRu:     bp.TargetSpecRu,
 			ExitRuleRu:       bp.ExitRuleRu,
+			BreakEvenHintRu:  bp.BreakEvenHintRu,
 			WhiteBaseLabelRu: bp.WhiteBaseLabelRu,
 			PrepBaseLabelRu:  bp.PrepBaseLabelRu,
 			Floor:            floor,
@@ -135,6 +160,7 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 			Variants:         variants,
 			FitsBankroll:     fits,
 			Profitable:       best.NetMarginFloorDiv > 0,
+			IsTrap:           isTrap,
 		})
 	}
 
@@ -145,6 +171,82 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 		evals[i].Rank = i + 1
 	}
 	return evals
+}
+
+func isMarketTrap(best VariantSimResult, floor market.TradeFloorSnapshot) bool {
+	if best.NetMarginFloorDiv <= 0 {
+		return true
+	}
+	// High-supply dumping zone with razor-thin ROI is also flagged as a market trap.
+	return floor.ListingsIB >= 1500 && best.ROIFloorPct < 15.0
+}
+
+// DeriveTraps builds the MarketTraps list dynamically from live Monte Carlo evaluations.
+func DeriveTraps(evals []CraftEvaluation, divToChaos, divToEx float64) []MarketTrap {
+	traps := make([]MarketTrap, 0)
+	for _, e := range evals {
+		if !e.IsTrap {
+			continue
+		}
+		floorTxt := fmtPriceRu(e.Floor.SellFloorDiv, divToChaos, divToEx)
+		var reason string
+		if e.Best.NetMarginFloorDiv <= 0 {
+			reason = fmt.Sprintf(
+				"Убыток %.1f Бож. (ROI %.0f%%): мин. цена %s ниже расчётной себестоимости %.1f Бож. при %d лотах МВ.",
+				e.Best.NetMarginFloorDiv, e.Best.ROIFloorPct, floorTxt, e.Best.MeanNetCostDiv, e.Floor.ListingsIB,
+			)
+		} else {
+			reason = fmt.Sprintf(
+				"Перенасыщенный демпинг (%d лотов МВ): маржа всего +%.1f Бож. (ROI %.0f%%) — любое снижение цены уводит в минус.",
+				e.Floor.ListingsIB, e.Best.NetMarginFloorDiv, e.Best.ROIFloorPct,
+			)
+		}
+		breakEven := fmt.Sprintf("Безубыточность от %.1f Бож.", math.Ceil(e.Best.MeanNetCostDiv*10)/10)
+		if e.BreakEvenHintRu != "" {
+			breakEven += " " + e.BreakEvenHintRu
+		}
+		traps = append(traps, MarketTrap{
+			ID:           "trap_" + e.ID,
+			CraftID:      e.ID,
+			SlotRu:       e.SlotRu,
+			NameRu:       e.NameRu,
+			FloorTextRu:  floorTxt,
+			FloorDiv:     round2(e.Floor.SellFloorDiv),
+			EstCraftDiv:  round2(e.Best.MeanNetCostDiv),
+			NetMarginDiv: round2(e.Best.NetMarginFloorDiv),
+			ROIPct:       round1(e.Best.ROIFloorPct),
+			ListingsIB:   e.Floor.ListingsIB,
+			IsLive:       e.Floor.IsLive,
+			Source:       e.Floor.Source,
+			ReasonRu:     reason,
+			BreakEvenRu:  breakEven,
+		})
+	}
+	sort.Slice(traps, func(i, j int) bool {
+		return traps[i].NetMarginDiv < traps[j].NetMarginDiv
+	})
+	return traps
+}
+
+func fmtPriceRu(divVal, divToChaos, divToEx float64) string {
+	if divToChaos <= 0 {
+		divToChaos = 14.2
+	}
+	if divToEx <= 0 {
+		divToEx = 380.0
+	}
+	if divVal >= 0.9 {
+		if divVal >= 10 {
+			return fmt.Sprintf("%.1f Бож.", divVal)
+		}
+		return fmt.Sprintf("%.2f Бож.", divVal)
+	}
+	chaos := divVal * divToChaos
+	if chaos >= 0.8 {
+		return fmt.Sprintf("%.1f Хаос.", chaos)
+	}
+	ex := divVal * divToEx
+	return fmt.Sprintf("%.0f Возв.", math.Max(1, math.Round(ex)))
 }
 
 // SimulateVariant runs N automated Craft-of-Exile-style Monte Carlo trials until a finished target item is crafted.

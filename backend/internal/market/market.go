@@ -8,6 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +20,7 @@ import (
 	"github.com/klawisha012/poe2-craft-profit/backend/internal/catalog"
 )
 
-// CurrencyQuote is a live price quote for one currency in Divine, Chaos, and Exalted Orbs.
+// CurrencyQuote is a live price quote for one currency/exchange item in Divine, Chaos, and Exalted Orbs.
 type CurrencyQuote struct {
 	Key          string    `json:"key"`
 	RuName       string    `json:"ruName"`
@@ -32,20 +36,38 @@ type CurrencyQuote struct {
 	Change7dPct  float64   `json:"change7dPct"`
 	Sparkline    []float64 `json:"sparkline,omitempty"`
 	ImageURL     string    `json:"imageUrl,omitempty"`
-	Source       string    `json:"source"` // "poe.ninja (live)" or "fallback"
+	Source       string    `json:"source"`
+	IsCoreCraft  bool      `json:"isCoreCraft,omitempty"`
 }
 
-// TradeFloorSnapshot holds verified Instant Buyout (securable + collapse=true) prices for one craft.
+// TradeFloorSnapshot holds Instant Buyout (securable + collapse=true) prices for one craft niche.
 type TradeFloorSnapshot struct {
-	CraftID       string    `json:"craftId"`
-	WhiteBaseDiv  float64   `json:"whiteBaseDiv"`
-	PrepBaseDiv   float64   `json:"prepBaseDiv"`
-	SellFloorDiv  float64   `json:"sellFloorDiv"`
-	SellHighDiv   float64   `json:"sellHighDiv"`
-	ListingsIB    int       `json:"listingsIB"`
-	Source        string    `json:"source"` // "trade2 (live IB)" | "snapshot (verified IB 30.12.2026)" | "manual"
-	UpdatedAt     time.Time `json:"updatedAt"`
-	LastError     string    `json:"lastError,omitempty"`
+	CraftID      string    `json:"craftId"`
+	League       string    `json:"league,omitempty"`
+	WhiteBaseDiv float64   `json:"whiteBaseDiv"`
+	PrepBaseDiv  float64   `json:"prepBaseDiv"`
+	SellFloorDiv float64   `json:"sellFloorDiv"`
+	SellHighDiv  float64   `json:"sellHighDiv"`
+	ListingsIB   int       `json:"listingsIB"`
+	IsLive       bool      `json:"isLive"`
+	Source       string    `json:"source"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	LastError    string    `json:"lastError,omitempty"`
+}
+
+// ScanStatus reports live progress of the full-market Trade2 Instant Buyout scanner.
+type ScanStatus struct {
+	Running        bool       `json:"running"`
+	League         string     `json:"league"`
+	Total          int        `json:"total"`
+	Scanned        int        `json:"scanned"`
+	LiveCount      int        `json:"liveCount"`
+	CurrentCraftID string     `json:"currentCraftId,omitempty"`
+	CurrentCraftRu string     `json:"currentCraftRu,omitempty"`
+	CooldownUntil  *time.Time `json:"cooldownUntil,omitempty"`
+	LastError      string     `json:"lastError,omitempty"`
+	StartedAt      *time.Time `json:"startedAt,omitempty"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
 }
 
 // MarketSnapshot aggregates live currency quotes, core ratios, leagues, and trade floors.
@@ -63,7 +85,232 @@ type MarketSnapshot struct {
 	TradeFloors     map[string]TradeFloorSnapshot `json:"tradeFloors"`
 }
 
-// Service manages cached live fetches from poe.ninja and optional Instant Buyout queries on pathofexile.com/api/trade2.
+type rateRule struct {
+	maxHits int
+	period  time.Duration
+	penalty time.Duration
+	curHits int
+	stateAt time.Time
+}
+
+type tradeLimiter struct {
+	mu            sync.Mutex
+	searchRules   []rateRule
+	fetchRules    []rateRule
+	searchHistory []time.Time
+	fetchHistory  []time.Time
+	lastSearch    time.Time
+	lastFetch     time.Time
+	cooldownUntil time.Time
+}
+
+func newTradeLimiter() *tradeLimiter {
+	// Default conservative PoE 2 trade2 IP limits (updated dynamically from X-Rate-Limit-* headers).
+	return &tradeLimiter{
+		searchRules: []rateRule{
+			{maxHits: 5, period: 10 * time.Second},
+			{maxHits: 15, period: 60 * time.Second},
+			{maxHits: 30, period: 300 * time.Second},
+		},
+		fetchRules: []rateRule{
+			{maxHits: 12, period: 4 * time.Second},
+			{maxHits: 16, period: 12 * time.Second},
+			{maxHits: 50, period: 300 * time.Second},
+		},
+	}
+}
+
+func (l *tradeLimiter) wait(ctx context.Context, isSearch bool) error {
+	for {
+		l.mu.Lock()
+		now := time.Now()
+		var delay time.Duration
+
+		if now.Before(l.cooldownUntil) {
+			l.mu.Unlock()
+			return fmt.Errorf("лимит GGG Trade2 активен до %s (осталось %d сек)",
+				l.cooldownUntil.Format("15:04:05"), int(time.Until(l.cooldownUntil).Seconds())+1)
+		}
+
+		minGap := 1100 * time.Millisecond
+		last := l.lastFetch
+		rules := l.fetchRules
+		hist := l.fetchHistory
+		if isSearch {
+			minGap = 2400 * time.Millisecond
+			last = l.lastSearch
+			rules = l.searchRules
+			hist = l.searchHistory
+		}
+
+		if !last.IsZero() {
+			if rem := minGap - now.Sub(last); rem > delay {
+				delay = rem
+			}
+		}
+
+		// Prune old history beyond 5 minutes and check every sliding window with a 1-hit safety margin.
+		cutoff := now.Add(-6 * time.Minute)
+		pruned := hist[:0]
+		for _, ts := range hist {
+			if ts.After(cutoff) {
+				pruned = append(pruned, ts)
+			}
+		}
+		if isSearch {
+			l.searchHistory = pruned
+		} else {
+			l.fetchHistory = pruned
+		}
+
+		for _, r := range rules {
+			if r.maxHits <= 1 || r.period <= 0 {
+				continue
+			}
+			safeCap := r.maxHits - 1
+			winStart := now.Add(-r.period)
+			count := 0
+			var oldest time.Time
+			for _, ts := range pruned {
+				if ts.After(winStart) {
+					if count == 0 {
+						oldest = ts
+					}
+					count++
+				}
+			}
+			// Also factor server-reported state if recent.
+			if !r.stateAt.IsZero() && now.Sub(r.stateAt) < r.period && r.curHits > count {
+				count = r.curHits
+				if oldest.IsZero() {
+					oldest = r.stateAt
+				}
+			}
+			if count >= safeCap {
+				waitFor := r.period - now.Sub(oldest) + 500*time.Millisecond
+				if waitFor > delay {
+					delay = waitFor
+				}
+			}
+		}
+
+		if delay <= 0 {
+			if isSearch {
+				l.lastSearch = now
+				l.searchHistory = append(l.searchHistory, now)
+			} else {
+				l.lastFetch = now
+				l.fetchHistory = append(l.fetchHistory, now)
+			}
+			l.mu.Unlock()
+			return nil
+		}
+		l.mu.Unlock()
+
+		// Don't block single requests for multi-minute cooldowns; let scan loop pause gracefully.
+		if delay > 90*time.Second {
+			return fmt.Errorf("достигнут мягкий лимит окна Trade2, пауза ~%d сек", int(delay.Seconds()))
+		}
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (l *tradeLimiter) updateFromHeaders(h http.Header, isSearch bool) {
+	// Parse X-Rate-Limit-Ip / X-Rate-Limit-Account rules and current state.
+	policy := h.Get("X-Rate-Limit-Ip")
+	state := h.Get("X-Rate-Limit-Ip-State")
+	if acct := h.Get("X-Rate-Limit-Account"); acct != "" {
+		policy = acct
+		state = h.Get("X-Rate-Limit-Account-State")
+	}
+	if policy == "" {
+		return
+	}
+	parsed := parseRateLimit(policy, state)
+	if len(parsed) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if isSearch {
+		l.searchRules = parsed
+	} else {
+		l.fetchRules = parsed
+	}
+}
+
+func (l *tradeLimiter) setCooldown(d time.Duration) time.Time {
+	if d < 10*time.Second {
+		d = 60 * time.Second
+	}
+	until := time.Now().Add(d)
+	l.mu.Lock()
+	if until.After(l.cooldownUntil) {
+		l.cooldownUntil = until
+	}
+	out := l.cooldownUntil
+	l.mu.Unlock()
+	return out
+}
+
+func (l *tradeLimiter) getCooldown() *time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if time.Now().Before(l.cooldownUntil) {
+		t := l.cooldownUntil
+		return &t
+	}
+	return nil
+}
+
+func parseRateLimit(policy, state string) []rateRule {
+	pParts := strings.Split(policy, ",")
+	sParts := strings.Split(state, ",")
+	now := time.Now()
+	out := make([]rateRule, 0, len(pParts))
+	for i, p := range pParts {
+		f := strings.Split(strings.TrimSpace(p), ":")
+		if len(f) < 2 {
+			continue
+		}
+		maxH, err1 := strconv.Atoi(f[0])
+		perS, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil || maxH <= 0 || perS <= 0 {
+			continue
+		}
+		var penS int
+		if len(f) >= 3 {
+			penS, _ = strconv.Atoi(f[2])
+		}
+		r := rateRule{
+			maxHits: maxH,
+			period:  time.Duration(perS) * time.Second,
+			penalty: time.Duration(penS) * time.Second,
+		}
+		if i < len(sParts) {
+			sf := strings.Split(strings.TrimSpace(sParts[i]), ":")
+			if len(sf) >= 1 {
+				if cur, err := strconv.Atoi(sf[0]); err == nil {
+					r.curHits = cur
+					r.stateAt = now
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+var waitSecRe = regexp.MustCompile(`wait\s+(\d+)\s+seconds`)
+
+// Service manages cached live fetches from poe.ninja and rate-limit-safe Instant Buyout scans on pathofexile.com/api/trade2.
 type Service struct {
 	mu            sync.RWMutex
 	httpClient    *http.Client
@@ -72,6 +319,12 @@ type Service struct {
 	cache         map[string]*MarketSnapshot
 	cacheTTL      time.Duration
 	floors        map[string]TradeFloorSnapshot
+	cachePath     string
+	limiter       *tradeLimiter
+
+	scanMu     sync.Mutex
+	scanStatus ScanStatus
+	scanCancel context.CancelFunc
 }
 
 func NewService(defaultLeague, poesessid string) *Service {
@@ -80,26 +333,83 @@ func NewService(defaultLeague, poesessid string) *Service {
 	}
 	floors := make(map[string]TradeFloorSnapshot)
 	now := time.Now()
-	for _, bp := range catalog.Blueprints() {
+	bps := catalog.Blueprints()
+	for _, bp := range bps {
 		floors[bp.ID] = TradeFloorSnapshot{
 			CraftID:      bp.ID,
+			League:       defaultLeague,
 			WhiteBaseDiv: bp.DefaultWhiteBaseDiv,
 			PrepBaseDiv:  bp.DefaultPrepBaseDiv,
 			SellFloorDiv: bp.DefaultSellFloorDiv,
 			SellHighDiv:  bp.DefaultSellHighDiv,
 			ListingsIB:   bp.DefaultListingsIB,
-			Source:       "Верифицированный срез МВ (30.12.2026)",
+			IsLive:       false,
+			Source:       "Стартовая оценка (нажмите скан Trade2)",
 			UpdatedAt:    now,
 		}
 	}
-	return &Service{
-		httpClient:    &http.Client{Timeout: 12 * time.Second},
+
+	s := &Service{
+		httpClient:    &http.Client{Timeout: 15 * time.Second},
 		defaultLeague: defaultLeague,
-		poesessid:     poesessid,
+		poesessid:     strings.TrimSpace(poesessid),
 		cache:         make(map[string]*MarketSnapshot),
 		cacheTTL:      5 * time.Minute,
 		floors:        floors,
+		cachePath:     filepath.Join("data", "trade_cache.json"),
+		limiter:       newTradeLimiter(),
+		scanStatus: ScanStatus{
+			League:    defaultLeague,
+			Total:     len(bps),
+			UpdatedAt: now,
+		},
 	}
+	s.loadDiskCache()
+	s.scanStatus.LiveCount = s.countLiveFloorsLocked()
+	return s
+}
+
+func (s *Service) loadDiskCache() {
+	raw, err := os.ReadFile(s.cachePath)
+	if err != nil {
+		return
+	}
+	var saved map[string]TradeFloorSnapshot
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return
+	}
+	for id, fl := range saved {
+		if _, exists := s.floors[id]; !exists {
+			continue
+		}
+		if fl.SellFloorDiv > 0 {
+			s.floors[id] = fl
+		}
+	}
+}
+
+func (s *Service) saveDiskCacheLocked() {
+	if err := os.MkdirAll(filepath.Dir(s.cachePath), 0o755); err != nil {
+		return
+	}
+	data, err := json.MarshalIndent(s.floors, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := s.cachePath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err == nil {
+		_ = os.Rename(tmp, s.cachePath)
+	}
+}
+
+func (s *Service) countLiveFloorsLocked() int {
+	n := 0
+	for _, fl := range s.floors {
+		if fl.IsLive {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Service) SetPOESESSID(id string) {
@@ -133,9 +443,11 @@ func (s *Service) SetManualFloor(craftID string, whiteDiv, prepDiv, sellFloorDiv
 	if sellHighDiv != nil && *sellHighDiv > 0 {
 		fl.SellHighDiv = *sellHighDiv
 	}
+	fl.IsLive = true
 	fl.Source = "Ручная правка пользователя"
 	fl.UpdatedAt = time.Now()
 	s.floors[craftID] = fl
+	s.saveDiskCacheLocked()
 }
 
 // GetSnapshot returns a cached or freshly fetched live market snapshot for the league.
@@ -168,6 +480,159 @@ func (s *Service) copyFloorsLocked() map[string]TradeFloorSnapshot {
 		out[k] = v
 	}
 	return out
+}
+
+// GetScanStatus returns the current full-market Trade2 scan status.
+func (s *Service) GetScanStatus() ScanStatus {
+	s.scanMu.Lock()
+	st := s.scanStatus
+	s.scanMu.Unlock()
+
+	s.mu.RLock()
+	st.LiveCount = s.countLiveFloorsLocked()
+	st.Total = len(s.floors)
+	s.mu.RUnlock()
+	st.CooldownUntil = s.limiter.getCooldown()
+	return st
+}
+
+// StopScan cancels an in-progress full-market Trade2 scan if one is running.
+func (s *Service) StopScan() ScanStatus {
+	s.scanMu.Lock()
+	if s.scanCancel != nil {
+		s.scanCancel()
+		s.scanCancel = nil
+	}
+	s.scanStatus.Running = false
+	s.scanStatus.CurrentCraftID = ""
+	s.scanStatus.CurrentCraftRu = ""
+	s.scanStatus.UpdatedAt = time.Now()
+	s.scanMu.Unlock()
+	return s.GetScanStatus()
+}
+
+// StartFullScan launches an asynchronous rate-limit-safe Trade2 scan across all market niches.
+// When force is false, niches already scanned live within 30 minutes are skipped to preserve GGG rate limits.
+func (s *Service) StartFullScan(league string, force bool) ScanStatus {
+	if strings.TrimSpace(league) == "" {
+		league = s.defaultLeague
+	}
+
+	s.scanMu.Lock()
+	if s.scanStatus.Running {
+		s.scanMu.Unlock()
+		return s.GetScanStatus()
+	}
+
+	if cd := s.limiter.getCooldown(); cd != nil {
+		s.scanStatus.LastError = fmt.Sprintf("Лимит GGG Trade2 активен до %s", cd.Format("15:04:05"))
+		s.scanStatus.UpdatedAt = time.Now()
+		s.scanMu.Unlock()
+		return s.GetScanStatus()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
+	bps := catalog.Blueprints()
+	s.scanCancel = cancel
+	s.scanStatus = ScanStatus{
+		Running:   true,
+		League:    league,
+		Total:     len(bps),
+		Scanned:   0,
+		StartedAt: &now,
+		UpdatedAt: now,
+	}
+	s.scanMu.Unlock()
+
+	go s.runFullScan(ctx, league, force, bps)
+	return s.GetScanStatus()
+}
+
+func (s *Service) runFullScan(ctx context.Context, league string, force bool, bps []catalog.CraftBlueprint) {
+	defer func() {
+		s.scanMu.Lock()
+		s.scanStatus.Running = false
+		s.scanStatus.CurrentCraftID = ""
+		s.scanStatus.CurrentCraftRu = ""
+		s.scanStatus.UpdatedAt = time.Now()
+		s.scanCancel = nil
+		s.scanMu.Unlock()
+	}()
+
+	snap := s.GetSnapshot(ctx, league, false)
+	freshTTL := 30 * time.Minute
+
+	for i, bp := range bps {
+		if ctx.Err() != nil {
+			return
+		}
+		if bp.SellQuery == nil {
+			continue
+		}
+
+		s.mu.RLock()
+		cur := s.floors[bp.ID]
+		sess := s.poesessid
+		s.mu.RUnlock()
+
+		// Skip fresh live entries on non-forced scans so we don't waste GGG's 30/5min quota.
+		if !force && cur.IsLive && cur.League == league && time.Since(cur.UpdatedAt) < freshTTL {
+			s.scanMu.Lock()
+			s.scanStatus.Scanned = i + 1
+			s.scanStatus.UpdatedAt = time.Now()
+			s.scanMu.Unlock()
+			continue
+		}
+
+		s.scanMu.Lock()
+		s.scanStatus.CurrentCraftID = bp.ID
+		s.scanStatus.CurrentCraftRu = bp.NameRu
+		s.scanStatus.UpdatedAt = time.Now()
+		s.scanMu.Unlock()
+
+		prices, total, err := s.queryTrade2Securable(ctx, league, bp.SellQuery.Query, sess, snap)
+		if err != nil {
+			s.mu.Lock()
+			cur.LastError = err.Error()
+			s.floors[bp.ID] = cur
+			s.mu.Unlock()
+
+			s.scanMu.Lock()
+			s.scanStatus.LastError = err.Error()
+			s.scanStatus.UpdatedAt = time.Now()
+			s.scanMu.Unlock()
+
+			// Stop immediately on 429 cooldown or cancellation instead of hammering GGG API.
+			if s.limiter.getCooldown() != nil || ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+
+		floorDiv, highDiv := extractFloorAndHigh(prices)
+		if floorDiv > 0 {
+			cur.SellFloorDiv = floorDiv
+			cur.SellHighDiv = highDiv
+		}
+		cur.ListingsIB = total
+		cur.League = league
+		cur.IsLive = true
+		cur.Source = "trade2 (живой МВ)"
+		cur.UpdatedAt = time.Now()
+		cur.LastError = ""
+
+		s.mu.Lock()
+		s.floors[bp.ID] = cur
+		s.saveDiskCacheLocked()
+		s.mu.Unlock()
+
+		s.scanMu.Lock()
+		s.scanStatus.Scanned = i + 1
+		s.scanStatus.LastError = ""
+		s.scanStatus.UpdatedAt = time.Now()
+		s.scanMu.Unlock()
+	}
 }
 
 type ninjaIndexState struct {
@@ -204,20 +669,20 @@ func (s *Service) fetchFromPoeNinja(ctx context.Context, league string) *MarketS
 		leagues = idx
 	}
 
-	categories := []string{"Currency", "Ritual", "Essences", "Abyss", "Forgemarks", "Verisium", "Breach", "Runes"}
+	cats := catalog.AllExchangeCategories
 
 	type catResult struct {
-		cat  string
+		cat  catalog.ExchangeCategory
 		data *ninjaExchangeOverview
 		err  error
 	}
-	resCh := make(chan catResult, len(categories))
+	resCh := make(chan catResult, len(cats))
 	var wg sync.WaitGroup
-	for _, cat := range categories {
+	for _, cat := range cats {
 		wg.Add(1)
-		go func(c string) {
+		go func(c catalog.ExchangeCategory) {
 			defer wg.Done()
-			d, err := s.fetchNinjaCategory(ctx, league, c)
+			d, err := s.fetchNinjaCategory(ctx, league, c.NinjaCat)
 			resCh <- catResult{cat: c, data: d, err: err}
 		}(cat)
 	}
@@ -225,13 +690,16 @@ func (s *Service) fetchFromPoeNinja(ctx context.Context, league string) *MarketS
 	close(resCh)
 
 	type liveRec struct {
-		divPrice  float64
-		volDivHr  float64
-		change7d  float64
-		sparkline []float64
-		image     string
+		id         string
+		name       string
+		categoryRu string
+		divPrice   float64
+		volDivHr   float64
+		change7d   float64
+		sparkline  []float64
+		image      string
 	}
-	byName := make(map[string]liveRec)
+	byName := make(map[string]liveRec, 700)
 	divToChaos := 14.2
 	divToEx := 380.0
 	liveOK := 0
@@ -241,7 +709,7 @@ func (s *Service) fetchFromPoeNinja(ctx context.Context, league string) *MarketS
 			continue
 		}
 		liveOK++
-		if r.cat == "Currency" {
+		if r.cat.NinjaCat == "Currency" {
 			if c, ok := r.data.Core.Rates["chaos"]; ok && c > 0 {
 				divToChaos = c
 			}
@@ -255,24 +723,32 @@ func (s *Service) fetchFromPoeNinja(ctx context.Context, league string) *MarketS
 		}
 		for _, ln := range r.data.Lines {
 			meta, ok := idToItem[ln.ID]
-			if !ok {
+			if !ok || meta.name == "" {
 				continue
 			}
 			byName[strings.ToLower(meta.name)] = liveRec{
-				divPrice:  ln.PrimaryValue,
-				volDivHr:  ln.VolumePrimaryValue,
-				change7d:  ln.Sparkline.TotalChange,
-				sparkline: ln.Sparkline.Data,
-				image:     meta.img,
+				id:         ln.ID,
+				name:       meta.name,
+				categoryRu: r.cat.CategoryRu,
+				divPrice:   ln.PrimaryValue,
+				volDivHr:   ln.VolumePrimaryValue,
+				change7d:   ln.Sparkline.TotalChange,
+				sparkline:  ln.Sparkline.Data,
+				image:      meta.img,
 			}
 		}
 	}
 
 	chaosToEx := divToEx / divToChaos
 	priceMap := make(map[string]float64, len(catalog.Currencies))
-	quotes := make([]CurrencyQuote, 0, len(catalog.Currencies))
+	quotes := make([]CurrencyQuote, 0, len(byName)+len(catalog.Currencies))
+	seenNames := make(map[string]bool, len(catalog.Currencies))
 
+	// 1. Core localized crafting currencies (used by Monte Carlo simulator)
 	for _, def := range catalog.Currencies {
+		lowerName := strings.ToLower(def.NinjaName)
+		seenNames[lowerName] = true
+
 		divPrice := def.FallbackDiv
 		src := "резервный срез"
 		var vol, chg float64
@@ -287,16 +763,16 @@ func (s *Service) fetchFromPoeNinja(ctx context.Context, league string) *MarketS
 		} else if def.Key == "chaos" && liveOK > 0 {
 			divPrice = 1.0 / divToChaos
 			src = "poe.ninja (онлайн)"
-			if lr, ok := byName[strings.ToLower(def.NinjaName)]; ok {
+			if lr, ok := byName[lowerName]; ok {
 				vol, chg, spark, img = lr.volDivHr, lr.change7d, lr.sparkline, lr.image
 			}
 		} else if def.Key == "exalted" && liveOK > 0 {
 			divPrice = 1.0 / divToEx
 			src = "poe.ninja (онлайн)"
-			if lr, ok := byName[strings.ToLower(def.NinjaName)]; ok {
+			if lr, ok := byName[lowerName]; ok {
 				vol, chg, spark, img = lr.volDivHr, lr.change7d, lr.sparkline, lr.image
 			}
-		} else if lr, ok := byName[strings.ToLower(def.NinjaName)]; ok && lr.divPrice > 0 {
+		} else if lr, ok := byName[lowerName]; ok && lr.divPrice > 0 {
 			divPrice = lr.divPrice
 			vol, chg, spark, img = lr.volDivHr, lr.change7d, lr.sparkline, lr.image
 			src = "poe.ninja (онлайн)"
@@ -319,12 +795,39 @@ func (s *Service) fetchFromPoeNinja(ctx context.Context, league string) *MarketS
 			Sparkline:    spark,
 			ImageURL:     img,
 			Source:       src,
+			IsCoreCraft:  true,
 		})
 	}
 
-	note := fmt.Sprintf("Живые курсы poe.ninja (%d/%d категорий биржи)", liveOK, len(categories))
+	// 2. Append ALL remaining live PoE 2 exchange market items from poe.ninja (~600+ items total)
+	extra := make([]CurrencyQuote, 0, len(byName))
+	for lowerName, lr := range byName {
+		if seenNames[lowerName] || lr.divPrice <= 0 {
+			continue
+		}
+		extra = append(extra, CurrencyQuote{
+			Key:          "ninja:" + lr.id,
+			RuName:       lr.name,
+			NinjaName:    lr.name,
+			CategoryRu:   lr.categoryRu,
+			DivinePrice:  lr.divPrice,
+			ChaosPrice:   lr.divPrice * divToChaos,
+			ExaltedPrice: lr.divPrice * divToEx,
+			VolumeDivHr:  lr.volDivHr,
+			Change7dPct:  lr.change7d,
+			Sparkline:    lr.sparkline,
+			ImageURL:     lr.image,
+			Source:       "poe.ninja (онлайн)",
+		})
+	}
+	sort.Slice(extra, func(i, j int) bool {
+		return extra[i].DivinePrice > extra[j].DivinePrice
+	})
+	quotes = append(quotes, extra...)
+
+	note := fmt.Sprintf("Живые курсы poe.ninja (%d/%d категорий, %d позиций биржи)", liveOK, len(cats), len(quotes))
 	if liveOK == 0 {
-		note = "Нет связи с poe.ninja — используется верифицированный срез от 30.12.2026"
+		note = "Нет связи с poe.ninja — используется резервный срез валют"
 	}
 
 	return &MarketSnapshot{
@@ -419,37 +922,66 @@ func (s *Service) RefreshTrade2Floor(ctx context.Context, league, craftID string
 			cur.LastError = err.Error()
 			return cur, err
 		}
-		if len(prices) > 0 {
-			cur.SellFloorDiv = prices[0]
-			if len(prices) >= 4 {
-				cur.SellHighDiv = prices[len(prices)-1]
-			}
-			cur.ListingsIB = total
-			cur.Source = "trade2 (живой Мгновенный выкуп)"
-			cur.UpdatedAt = time.Now()
-			cur.LastError = ""
+		floorDiv, highDiv := extractFloorAndHigh(prices)
+		if floorDiv > 0 {
+			cur.SellFloorDiv = floorDiv
+			cur.SellHighDiv = highDiv
 		}
+		cur.ListingsIB = total
+		cur.League = league
+		cur.IsLive = true
+		cur.Source = "trade2 (живой МВ)"
+		cur.UpdatedAt = time.Now()
+		cur.LastError = ""
 	}
 	if bp.WhiteBaseQuery != nil {
-		time.Sleep(1200 * time.Millisecond)
 		if prices, _, err := s.queryTrade2Securable(ctx, league, bp.WhiteBaseQuery.Query, sess, snap); err == nil && len(prices) > 0 {
-			cur.WhiteBaseDiv = prices[0]
+			floorDiv, _ := extractFloorAndHigh(prices)
+			if floorDiv > 0 {
+				cur.WhiteBaseDiv = floorDiv
+			}
 		}
 	}
 	if bp.PrepBaseQuery != nil {
-		time.Sleep(1200 * time.Millisecond)
 		if prices, _, err := s.queryTrade2Securable(ctx, league, bp.PrepBaseQuery.Query, sess, snap); err == nil && len(prices) > 0 {
-			cur.PrepBaseDiv = prices[0]
+			floorDiv, _ := extractFloorAndHigh(prices)
+			if floorDiv > 0 {
+				cur.PrepBaseDiv = floorDiv
+			}
 		}
 	}
 
 	s.mu.Lock()
 	s.floors[craftID] = cur
+	s.saveDiskCacheLocked()
 	s.mu.Unlock()
 	return cur, nil
 }
 
+// extractFloorAndHigh trims a single outlier listing when >=3 prices exist (guards against 1-item misprices).
+func extractFloorAndHigh(prices []float64) (floorDiv, highDiv float64) {
+	if len(prices) == 0 {
+		return 0, 0
+	}
+	sorted := make([]float64, len(prices))
+	copy(sorted, prices)
+	sort.Float64s(sorted)
+	floorDiv = sorted[0]
+	if len(sorted) >= 3 {
+		floorDiv = sorted[1]
+	}
+	highDiv = sorted[len(sorted)-1]
+	if highDiv < floorDiv {
+		highDiv = floorDiv
+	}
+	return floorDiv, highDiv
+}
+
 func (s *Service) queryTrade2Securable(ctx context.Context, league string, queryObj map[string]any, sess string, snap *MarketSnapshot) ([]float64, int, error) {
+	if err := s.limiter.wait(ctx, true); err != nil {
+		return nil, 0, err
+	}
+
 	// Always enforce Instant Buyout ONLY (securable), Collapse by Account (true), and Corrupted=false.
 	qCopy := make(map[string]any, len(queryObj)+2)
 	for k, v := range queryObj {
@@ -493,35 +1025,45 @@ func (s *Service) queryTrade2Securable(ctx context.Context, league string, query
 		return nil, 0, fmt.Errorf("сеть trade2 недоступна: %w", err)
 	}
 	defer resp.Body.Close()
+	s.limiter.updateFromHeaders(resp.Header, true)
 
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-		return nil, 0, fmt.Errorf("trade2 требует авторизацию/Cloudflare (код %d) — укажите POESESSID в настройках или правьте минимум цены вручную", resp.StatusCode)
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		ra := resp.Header.Get("Retry-After")
-		return nil, 0, fmt.Errorf("лимит запросов trade2 (429), повторите через %s сек", ra)
-	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, 0, err
 	}
+
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+		return nil, 0, fmt.Errorf("trade2 требует авторизацию/Cloudflare (код %d) — укажите POESESSID в настройках", resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		waitSec := parseRetryAfterSeconds(resp.Header.Get("Retry-After"), raw)
+		until := s.limiter.setCooldown(time.Duration(waitSec) * time.Second)
+		return nil, 0, fmt.Errorf("лимит GGG Trade2 (429): пауза %d сек (до %s)", waitSec, until.Format("15:04:05"))
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, 0, fmt.Errorf("trade2 вернул код %d", resp.StatusCode)
+	}
+
 	var sr struct {
 		ID     string   `json:"id"`
 		Result []string `json:"result"`
 		Total  int      `json:"total"`
 	}
 	if err := json.Unmarshal(raw, &sr); err != nil {
-		return nil, 0, fmt.Errorf("не удалось разобрать ответ trade2 (вероятно Cloudflare-страница)")
+		return nil, 0, fmt.Errorf("не удалось разобрать ответ trade2")
 	}
 	if len(sr.Result) == 0 {
 		return nil, sr.Total, nil
 	}
+
+	if err := s.limiter.wait(ctx, false); err != nil {
+		return nil, sr.Total, err
+	}
+
 	take := len(sr.Result)
 	if take > 6 {
 		take = 6
 	}
-	time.Sleep(850 * time.Millisecond)
-
 	fetchURL := fmt.Sprintf("https://www.pathofexile.com/api/trade2/fetch/%s?query=%s&realm=poe2", strings.Join(sr.Result[:take], ","), url.QueryEscape(sr.ID))
 	fReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fetchURL, nil)
 	if err != nil {
@@ -537,6 +1079,17 @@ func (s *Service) queryTrade2Securable(ctx context.Context, league string, query
 		return nil, sr.Total, err
 	}
 	defer fResp.Body.Close()
+	s.limiter.updateFromHeaders(fResp.Header, false)
+
+	fRaw, err := io.ReadAll(fResp.Body)
+	if err != nil {
+		return nil, sr.Total, err
+	}
+	if fResp.StatusCode == http.StatusTooManyRequests {
+		waitSec := parseRetryAfterSeconds(fResp.Header.Get("Retry-After"), fRaw)
+		until := s.limiter.setCooldown(time.Duration(waitSec) * time.Second)
+		return nil, sr.Total, fmt.Errorf("лимит GGG Trade2 fetch (429): пауза %d сек (до %s)", waitSec, until.Format("15:04:05"))
+	}
 
 	var fr struct {
 		Result []struct {
@@ -548,7 +1101,7 @@ func (s *Service) queryTrade2Securable(ctx context.Context, league string, query
 			} `json:"listing"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(fResp.Body).Decode(&fr); err != nil {
+	if err := json.Unmarshal(fRaw, &fr); err != nil {
 		return nil, sr.Total, err
 	}
 
@@ -563,6 +1116,18 @@ func (s *Service) queryTrade2Securable(ctx context.Context, league string, query
 		}
 	}
 	return prices, sr.Total, nil
+}
+
+func parseRetryAfterSeconds(header string, body []byte) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && n > 0 {
+		return n
+	}
+	if m := waitSecRe.FindSubmatch(body); len(m) == 2 {
+		if n, err := strconv.Atoi(string(m[1])); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 60
 }
 
 func convertPriceToDiv(amount float64, cur string, snap *MarketSnapshot) float64 {

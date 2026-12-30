@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/klawisha012/poe2-craft-profit/backend/internal/catalog"
 	"github.com/klawisha012/poe2-craft-profit/backend/internal/market"
 	"github.com/klawisha012/poe2-craft-profit/backend/internal/sim"
 	"github.com/labstack/echo/v4"
@@ -32,8 +31,9 @@ type DashboardResponse struct {
 	Trials          int                     `json:"trials"`
 	BankrollDiv     float64                 `json:"bankrollDiv"`
 	SimDurationMs   int64                   `json:"simDurationMs"`
+	ScanStatus      market.ScanStatus       `json:"scanStatus"`
 	Crafts          []sim.CraftEvaluation   `json:"crafts"`
-	MarketTraps     []catalog.MarketTrap    `json:"marketTraps"`
+	MarketTraps     []sim.MarketTrap        `json:"marketTraps"`
 	Currencies      []market.CurrencyQuote  `json:"currencies"`
 }
 
@@ -56,6 +56,7 @@ func (h *Handler) Dashboard(c echo.Context) error {
 	snap := h.market.GetSnapshot(c.Request().Context(), league, force)
 	start := time.Now()
 	crafts := sim.EvaluateAll(snap, trials, bankroll, 20261230)
+	traps := sim.DeriveTraps(crafts, snap.DivineToChaos, snap.DivineToExalted)
 	elapsed := time.Since(start).Milliseconds()
 
 	return c.JSON(http.StatusOK, DashboardResponse{
@@ -71,8 +72,9 @@ func (h *Handler) Dashboard(c echo.Context) error {
 		Trials:          trials,
 		BankrollDiv:     bankroll,
 		SimDurationMs:   elapsed,
+		ScanStatus:      h.market.GetScanStatus(),
 		Crafts:          crafts,
-		MarketTraps:     catalog.MarketTraps,
+		MarketTraps:     traps,
 		Currencies:      snap.Currencies,
 	})
 }
@@ -148,6 +150,7 @@ func (h *Handler) Simulate(c echo.Context) error {
 
 	start := time.Now()
 	crafts := sim.EvaluateAll(&localSnap, req.Trials, req.BankrollDiv, req.Seed)
+	traps := sim.DeriveTraps(crafts, localSnap.DivineToChaos, localSnap.DivineToExalted)
 	elapsed := time.Since(start).Milliseconds()
 
 	return c.JSON(http.StatusOK, DashboardResponse{
@@ -163,8 +166,9 @@ func (h *Handler) Simulate(c echo.Context) error {
 		Trials:          req.Trials,
 		BankrollDiv:     req.BankrollDiv,
 		SimDurationMs:   elapsed,
+		ScanStatus:      h.market.GetScanStatus(),
 		Crafts:          crafts,
-		MarketTraps:     catalog.MarketTraps,
+		MarketTraps:     traps,
 		Currencies:      localSnap.Currencies,
 	})
 }
@@ -223,4 +227,27 @@ func (h *Handler) SaveConfig(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"hasPoeSessId": h.market.HasPOESESSID(),
 	})
+}
+
+type ScanRequest struct {
+	League string `json:"league"`
+	Force  bool   `json:"force"`
+}
+
+func (h *Handler) StartScan(c echo.Context) error {
+	var req ScanRequest
+	_ = c.Bind(&req)
+	if req.League == "" {
+		req.League = c.QueryParam("league")
+	}
+	st := h.market.StartFullScan(req.League, req.Force)
+	return c.JSON(http.StatusOK, st)
+}
+
+func (h *Handler) StopScan(c echo.Context) error {
+	return c.JSON(http.StatusOK, h.market.StopScan())
+}
+
+func (h *Handler) ScanStatus(c echo.Context) error {
+	return c.JSON(http.StatusOK, h.market.GetScanStatus())
 }

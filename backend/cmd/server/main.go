@@ -38,6 +38,9 @@ func main() {
 	g.GET("/dashboard", h.Dashboard)
 	g.POST("/simulate", h.Simulate)
 	g.POST("/market/refresh", h.RefreshMarket)
+	g.POST("/market/scan", h.StartScan)
+	g.POST("/market/scan/stop", h.StopScan)
+	g.GET("/market/scan/status", h.ScanStatus)
 	g.POST("/trade/refresh", h.RefreshTrade)
 	g.POST("/config", h.SaveConfig)
 

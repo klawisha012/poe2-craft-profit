@@ -74,15 +74,17 @@ type StrategyVariant struct {
 	BaseQueryKey  string             `json:"baseQueryKey"` // "white" or "prepared"
 }
 
-// CraftBlueprint defines a profitable meta craft with live Instant Buyout snapshots & competing strategies.
+// CraftBlueprint defines a market craft niche with live Instant Buyout queries & competing strategies.
 type CraftBlueprint struct {
 	ID                  string            `json:"id"`
+	SlotRu              string            `json:"slotRu"`
 	NameRu              string            `json:"nameRu"`
 	BasesRu             string            `json:"basesRu"`
 	MetaArchetypesRu    string            `json:"metaArchetypesRu"`
 	MetaDemandPct       float64           `json:"metaDemandPct"`
 	TargetSpecRu        string            `json:"targetSpecRu"`
 	ExitRuleRu          string            `json:"exitRuleRu"`
+	BreakEvenHintRu     string            `json:"breakEvenHintRu,omitempty"`
 	DefaultWhiteBaseDiv float64           `json:"defaultWhiteBaseDiv"`
 	DefaultPrepBaseDiv  float64           `json:"defaultPrepBaseDiv"`
 	WhiteBaseLabelRu    string            `json:"whiteBaseLabelRu"`
@@ -96,16 +98,29 @@ type CraftBlueprint struct {
 	Variants            []StrategyVariant `json:"variants"`
 }
 
-// MarketTrap represents a verified dead/saturated craft that loses money at current Instant Buyout prices.
-type MarketTrap struct {
-	ID           string  `json:"id"`
-	NameRu       string  `json:"nameRu"`
-	FloorTextRu  string  `json:"floorTextRu"`
-	FloorDiv     float64 `json:"floorDiv"`
-	EstCraftDiv  float64 `json:"estCraftDiv"`
-	ListingsIB   int     `json:"listingsIB"`
-	ReasonRu     string  `json:"reasonRu"`
-	BreakEvenRu  string  `json:"breakEvenRu"`
+// ExchangeCategory describes one live poe.ninja PoE 2 exchange category.
+type ExchangeCategory struct {
+	NinjaCat   string
+	CategoryRu string
+}
+
+// AllExchangeCategories lists every active PoE 2 exchange category on poe.ninja so the full currency/material market is tracked.
+var AllExchangeCategories = []ExchangeCategory{
+	{NinjaCat: "Currency", CategoryRu: "Основные сферы"},
+	{NinjaCat: "Ritual", CategoryRu: "Предзнаменования"},
+	{NinjaCat: "Essences", CategoryRu: "Сущности"},
+	{NinjaCat: "Abyss", CategoryRu: "Кости Бездны"},
+	{NinjaCat: "Forgemarks", CategoryRu: "Кузнечные метки"},
+	{NinjaCat: "Verisium", CategoryRu: "Сплавы Веризиума"},
+	{NinjaCat: "Breach", CategoryRu: "Катализаторы Разлома"},
+	{NinjaCat: "Runes", CategoryRu: "Руны и вставки"},
+	{NinjaCat: "SoulCores", CategoryRu: "Ядра душ"},
+	{NinjaCat: "Delirium", CategoryRu: "Дистилляты Делириума"},
+	{NinjaCat: "Fragments", CategoryRu: "Фрагменты и ключи"},
+	{NinjaCat: "Expedition", CategoryRu: "Экспедиция"},
+	{NinjaCat: "Idols", CategoryRu: "Идолы"},
+	{NinjaCat: "UncutGems", CategoryRu: "Неогранённые камни"},
+	{NinjaCat: "LineageSupportGems", CategoryRu: "Камни поддержки наследия"},
 }
 
 // Currencies holds the complete localized PoE 2 crafting currency catalog (100% official Russian names).
@@ -187,76 +202,14 @@ func CurrencyByKey() map[string]CurrencyDef {
 	return m
 }
 
-// MarketTraps lists verified saturated/unprofitable crafts from live Instant Buyout checks.
-var MarketTraps = []MarketTrap{
-	{
-		ID:          "trap_tiara_450",
-		NameRu:      "Тиара предков (450 Энергощита)",
-		FloorTextRu: "3–25 Хаосов",
-		FloorDiv:    0.9,
-		EstCraftDiv: 6.5,
-		ListingsIB:  8908,
-		ReasonRu:    "Массовый демпинг (8 908 лотов): цена готового шлема ниже стоимости 1 попытки раскола и очернения.",
-		BreakEvenRu: "Окупается только сегмент 600+ ЭЩ с 2 гнёздами и Т1 редкостью/резистами.",
-	},
-	{
-		ID:          "trap_sceptre_spirit",
-		NameRu:      "Хрональный скипетр (45%+ Духа без +Приспешников)",
-		FloorTextRu: "3 Усил. – 1 Возв.",
-		FloorDiv:    0.01,
-		EstCraftDiv: 4.0,
-		ListingsIB:  13662,
-		ReasonRu:    "13 662 лота на трейде: голый % Духа падает с пола и ничего не стоит без +4..5 к приспешникам и аур.",
-		BreakEvenRu: "Нужны одновременно +4..5 приспешников + 48%+ Духа + ауры союзников.",
-	},
-	{
-		ID:          "trap_breach_ring",
-		NameRu:      "Среднее Кольцо Разлома (Физ 8+ / 35% Редкости / 70 Рез.)",
-		FloorTextRu: "1–4 Хаоса",
-		FloorDiv:    0.2,
-		EstCraftDiv: 4.5,
-		ListingsIB:  1394,
-		ReasonRu:    "Перенасыщение дропом из Разлома: средние кольца с 3–4 полезными строками не отбивают даже катализаторы.",
-		BreakEvenRu: "Только ультра-ролл 5–6× Т1 под копирование Зеркалом / Кольцом Каландры.",
-	},
-	{
-		ID:          "trap_dagger_mid",
-		NameRu:      "Кинжал 450–650 УВС",
-		FloorTextRu: "3 Возв. (450) / 12–13 Бож. (650)",
-		FloorDiv:    12.0,
-		EstCraftDiv: 18.0,
-		ListingsIB:  2095,
-		ReasonRu:    "25 042 лота на 450 УВС и 2 095 на 650 УВС — средняя зона полностью убыточна при цене Древней челюсти 7.6 Бож.",
-		BreakEvenRu: "Реальная маржа начинается строго от 800+ УВС (105–128 Бож.).",
-	},
-	{
-		ID:          "trap_2hsword_750",
-		NameRu:      "Двуручный меч 750 физ. УВС",
-		FloorTextRu: "13–16 Бож.",
-		FloorDiv:    14.0,
-		EstCraftDiv: 21.0,
-		ListingsIB:  2911,
-		ReasonRu:    "Почти 3 000 лотов побочных промахов топ-крафтеров, сливаемых ниже себестоимости.",
-		BreakEvenRu: "Целиться строго в 950+ физ. УВС (70–95+ Бож.).",
-	},
-	{
-		ID:          "trap_raw_horror",
-		NameRu:      "Сырые 2-сокет Сапоги / Перчатки с Сущностью ужаса",
-		FloorTextRu: "1–4 Бож.",
-		FloorDiv:    2.0,
-		EstCraftDiv: 3.5,
-		ListingsIB:  1481,
-		ReasonRu:    "Голые 35% бега + 60% Ужас без резистов/жизни (или +2 ближ. боя без физ. урона) сбрасываются ниже цены базы и сущности.",
-		BreakEvenRu: "Доводить до 60%+ Рез. + Жизнь (13–30 Бож.) либо +2 ближ. боя + Физ 12+ (20–40 Бож.).",
-	},
-}
-
-// Blueprints returns all 8 live-verified meta crafts with competing strategies for automatic Monte Carlo optimization.
+// Blueprints returns all full-market PoE 2 craft niches across every equipment slot for live Trade2 + Monte Carlo analysis.
 func Blueprints() []CraftBlueprint {
-	return []CraftBlueprint{
+	core := []CraftBlueprint{
 		{
 			ID:                  "dagger_800",
+			SlotRu:              "Оружие",
 			NameRu:              "Заточенный кинжал / Кинжал бури (800+ УВС)",
+			BreakEvenHintRu:     "При падении цены ниже себестоимости целить в 900+ УВС с критом или переключиться на белые базы без Света.",
 			BasesRu:             "Заточенный кинжал (1.90 атак/сек), Кинжал бури — ур. 81–82+",
 			MetaArchetypesRu:    "Адепт Чаюлы (10.7%) + Убийца (5.3%) • Покров / Шёпот проклятых (носят по 2 кинжала)",
 			MetaDemandPct:       16.0,
@@ -336,7 +289,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "solar_amulet_4",
+			SlotRu:              "Бижутерия",
 			NameRu:              "Солнечный амулет: +4 ближ. боя + 45+ Духа + Рез./Жизнь",
+			BreakEvenHintRu:     "Искать дешёвую базу с готовым расколом +20% макс. качества и пробивать +4 Катализатором потрошителя.",
 			BasesRu:             "Солнечный амулет ур. 75–82+ (готовый раскол +20% к макс. качеству)",
 			MetaArchetypesRu:    "Мастер клинка (22.9%) + Рыцарь (8.7%) • 84–89% игроков носят редкий амулет",
 			MetaDemandPct:       31.6,
@@ -408,7 +363,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "obliterator_bow",
+			SlotRu:              "Оружие",
 			NameRu:              "Лук изничтожителя: +4 к снарядам + 500+ УВС + Ск. атаки",
+			BreakEvenHintRu:     "Целиться в 580+ УВС с 14%+ скорости атаки или использовать более дешёвую заготовку +4.",
 			BasesRu:             "Лук изничтожителя ур. 81–82+ (всего 59 готовых лотов на сервере!)",
 			MetaArchetypesRu:    "Пылающий вихрь (75% редкий лук) + Вестник льда (36%) • Диверсант (6.6%) + Снайпер (5.0%)",
 			MetaDemandPct:       18.0,
@@ -474,7 +431,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "sword_950",
+			SlotRu:              "Оружие",
 			NameRu:              "Двуручный меч 950+ физ. УВС (Святой / Сбалансированный длинный меч)",
+			BreakEvenHintRu:     "Промежуточные 800–900 физ. УВС продавать сразу; Свет тратить только при двух Т1 физ-префиксах.",
 			BasesRu:             "Сбалансированный длинный меч (бел. 5–6 Возв.), Святой длинный меч — ур. 81–82+",
 			MetaArchetypesRu:    "Мастер клинка (22.9%) + Рыцарь (8.7%) = 31.6% ладдера • в пару к Зеленозубу",
 			MetaDemandPct:       31.6,
@@ -553,7 +512,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "wand_6_spell",
+			SlotRu:              "Оружие",
 			NameRu:              "+6 Жезл (+5 Стих. + +1 ко всем чарам через Небесный сплав)",
+			BreakEvenHintRu:     "Следить за спредом между базой +5 и готовым +6; при узком спреде докручивать доп. стих. урон.",
 			BasesRu:             "Электризующий, Хладный, Переливающий, Дуэльный жезл ур. 80–82+",
 			MetaArchetypesRu:    "Морозная бомба (12%) / Искра / Ткач бурь • Редкий жезл у 10% ладдера",
 			MetaDemandPct:       12.0,
@@ -641,7 +602,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "gloves_horror_2sock",
+			SlotRu:              "Броня",
 			NameRu:              "Образцовые 2-сокет Перчатки (Ужас): +2 ближ. боя + Физ. урон 12+",
+			BreakEvenHintRu:     "Ловить двойной плоский урон + +2 ближ. боя и не переплачивать за белые базы дороже 3 Хаосов.",
 			BasesRu:             "Образцовые Стальные/Узорчатые/Командирские рукавицы, Изысканные перчатки, Наручи ур.82+",
 			MetaArchetypesRu:    "92–94% всех Мастеров клинка и Рыцарей • Мгновенная ликвидность",
 			MetaDemandPct:       31.6,
@@ -706,7 +669,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "boots_horror_2sock",
+			SlotRu:              "Броня",
 			NameRu:              "Образцовые 2-сокет Сапоги (Ужас): 35% Бега + 60%+ Резистов + Жизнь",
+			BreakEvenHintRu:     "Стартовать с редких 2-сокет сапог с резистами (1–5 Хаосов) и доводить до 60%+ Рез. + Жизнь.",
 			BasesRu:             "Сапоги верного, Клинковые ботинки, Тотемные/Монументальные/Загадочные поножи ур.82+",
 			MetaArchetypesRu:    "84–95% всего ладдера • Всего 147 чистых лотов по Мгновенному выкупу",
 			MetaDemandPct:       88.0,
@@ -786,7 +751,9 @@ func Blueprints() []CraftBlueprint {
 		},
 		{
 			ID:                  "slipstrike_vest",
+			SlotRu:              "Броня",
 			NameRu:              "Нагрудник ловкача: 2800+ Уклонения + 21% Отражения",
+			BreakEvenHintRu:     "Целиться в 3000+ Уклонения с 21%+ Отражения и Т1 резистом.",
 			BasesRu:             "Нагрудник ловкача ур. 82+ (белая база 6–7 Возв. МВ)",
 			MetaArchetypesRu:    "Диверсант / Снайпер / Мастер клинка через уклонение • Старт для банка 10–20 Бож.",
 			MetaDemandPct:       15.0,
@@ -845,4 +812,5 @@ func Blueprints() []CraftBlueprint {
 			},
 		},
 	}
+	return append(core, extraMarketBlueprints()...)
 }

@@ -1,10 +1,10 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { CraftInspector } from "~/components/CraftInspector";
-import { SortState, SortTh, compareText, toggleSort } from "~/components/SortTh";
+import { SortTh, compareText, toggleSort } from "~/components/SortTh";
 import {
-  DashboardResponse,
   FloorOverride,
   fetchDashboard,
+  fetchScanStatus,
   fmtDiv,
   fmtPct,
   fmtSignedDiv,
@@ -12,68 +12,136 @@ import {
   fmtTime,
   refreshTradeFloor,
   runSimulation,
-  saveTradeConfig
+  saveTradeConfig,
+  startMarketScan,
+  stopMarketScan
 } from "~/lib/api";
-
-type ActiveTab = "crafts" | "currencies" | "traps" | "settings";
-type CraftSortKey = "name" | "margin" | "ev" | "sellFloor" | "roi" | "bank" | "base" | "listings";
-type CurrencySortKey = "ruName" | "categoryRu" | "divinePrice" | "chaosPrice" | "exaltedPrice" | "change7dPct" | "override";
-type TrapSortKey = "nameRu" | "floorDiv" | "estCraftDiv" | "listingsIB" | "reasonRu";
+import {
+  attachUiPersistence,
+  cachedDashboard,
+  cachedScanState,
+  hydrateUiState,
+  setCachedDashboard,
+  setCachedScanState,
+  setUiState,
+  uiState
+} from "~/lib/store";
 
 export default function Home() {
-  const [league, setLeague] = createSignal("Conquerors of Wraeclast");
-  const [trials, setTrials] = createSignal(4000);
-  const [bankroll, setBankroll] = createSignal(0);
-  const [onlyFitsBank, setOnlyFitsBank] = createSignal(false);
-  const [activeTab, setActiveTab] = createSignal<ActiveTab>("crafts");
-  const [selectedCraftId, setSelectedCraftId] = createSignal("");
-
-  // Local state that holds the latest dashboard (initial SSR/fetch or POST /api/simulate result).
-  const [liveData, setLiveData] = createSignal<DashboardResponse | null>(null);
+  // Ephemeral UI status (never persisted to localStorage; POESESSID stays in memory only).
   const [busy, setBusy] = createSignal(false);
   const [tradeBusy, setTradeBusy] = createSignal(false);
   const [tradeError, setTradeError] = createSignal("");
   const [globalError, setGlobalError] = createSignal("");
-
-  // Overrides for "what-if" Monte Carlo simulation
-  const [floorOverrides, setFloorOverrides] = createSignal<Record<string, FloorOverride>>({});
-  const [currencyOverrides, setCurrencyOverrides] = createSignal<Record<string, number>>({});
-
-  // Currency ledger filters
-  const [curSearch, setCurSearch] = createSignal("");
-  const [curCategory, setCurCategory] = createSignal("Все");
-
-  // Column sort state per table
-  const [craftSort, setCraftSort] = createSignal<SortState<CraftSortKey>>({ key: "margin", dir: "desc" });
-  const [currencySort, setCurrencySort] = createSignal<SortState<CurrencySortKey>>({ key: "divinePrice", dir: "desc" });
-  const [trapSort, setTrapSort] = createSignal<SortState<TrapSortKey>>({ key: "listingsIB", dir: "desc" });
-
-  // Trade2 settings
   const [poeSessInput, setPoeSessInput] = createSignal("");
   const [sessSavedMsg, setSessSavedMsg] = createSignal("");
 
+  attachUiPersistence();
+
+  onMount(() => {
+    const prevLeague = uiState.league;
+    const prevTrials = uiState.trials;
+    const prevBankroll = uiState.bankroll;
+    const restored = hydrateUiState();
+    const resourceWillRefetch =
+      restored.league !== prevLeague ||
+      restored.trials !== prevTrials ||
+      restored.bankroll !== prevBankroll;
+    const hasOverrides =
+      Object.keys(restored.floorOverrides).length > 0 ||
+      Object.keys(restored.currencyOverrides).length > 0;
+    if (hasOverrides && !resourceWillRefetch) {
+      void triggerSimulation(restored.floorOverrides, restored.currencyOverrides, false);
+    }
+  });
+
   const [initialData, { refetch }] = createResource(
-    () => ({ league: league(), trials: trials(), bankroll: bankroll() }),
-    async (src) => fetchDashboard({ league: src.league, trials: src.trials, bankroll: src.bankroll })
+    () => ({ league: uiState.league, trials: uiState.trials, bankroll: uiState.bankroll }),
+    async (src) => {
+      const hasOverrides =
+        Object.keys(uiState.floorOverrides).length > 0 ||
+        Object.keys(uiState.currencyOverrides).length > 0;
+      if (hasOverrides) {
+        return runSimulation({
+          league: src.league,
+          trials: src.trials,
+          bankrollDiv: src.bankroll,
+          floorOverrides: uiState.floorOverrides,
+          currencyOverrides: uiState.currencyOverrides,
+          persistFloors: false
+        });
+      }
+      return fetchDashboard({ league: src.league, trials: src.trials, bankroll: src.bankroll });
+    }
   );
 
   createEffect(() => {
     const loaded = initialData();
     if (loaded) {
-      setLiveData(loaded);
-      if (loaded.crafts.length > 0 && !loaded.crafts.some((c) => c.id === selectedCraftId())) {
-        setSelectedCraftId(loaded.crafts[0].id);
+      setCachedDashboard(loaded);
+      setCachedScanState(loaded.scanStatus);
+      if (loaded.crafts.length > 0 && !loaded.crafts.some((c) => c.id === uiState.selectedCraftId)) {
+        setUiState("selectedCraftId", loaded.crafts[0].id);
       }
     }
   });
 
-  const data = createMemo(() => liveData() ?? initialData() ?? null);
+  // Poll Trade2 scan status while a full-market scan is running and refresh rankings incrementally.
+  createEffect(() => {
+    const st = cachedScanState();
+    if (!st?.running) return;
+    let lastScanned = st.scanned;
+    const id = setInterval(async () => {
+      try {
+        const next = await fetchScanStatus();
+        setCachedScanState(next);
+        if (next.scanned !== lastScanned || !next.running) {
+          lastScanned = next.scanned;
+          const fresh = await runSimulation({
+            league: uiState.league,
+            trials: uiState.trials,
+            bankrollDiv: uiState.bankroll,
+            floorOverrides: uiState.floorOverrides,
+            currencyOverrides: uiState.currencyOverrides,
+            persistFloors: false
+          });
+          setCachedDashboard(fresh);
+          setCachedScanState(fresh.scanStatus);
+        }
+      } catch {
+        // Ignore transient poll errors; next tick retries.
+      }
+    }, 3000);
+    onCleanup(() => clearInterval(id));
+  });
+
+  const data = createMemo(() => cachedDashboard() ?? initialData() ?? null);
+  const currentScan = createMemo(() => cachedScanState() ?? data()?.scanStatus ?? null);
+
+  const craftSlots = createMemo(() => {
+    const d = data();
+    if (!d) return ["Все слоты"];
+    const set = new Set<string>(["Все слоты"]);
+    for (const c of d.crafts) {
+      if (c.slotRu) set.add(c.slotRu);
+    }
+    return Array.from(set);
+  });
 
   const visibleCrafts = createMemo(() => {
     const d = data();
     if (!d) return [];
-    const base = onlyFitsBank() && bankroll() > 0 ? d.crafts.filter((c) => c.fitsBankroll) : d.crafts;
-    const { key, dir } = craftSort();
+    let base = d.crafts;
+    if (uiState.slotFilter !== "Все слоты") {
+      base = base.filter((c) => c.slotRu === uiState.slotFilter);
+    }
+    if (uiState.onlyProfitable) {
+      base = base.filter((c) => !c.isTrap);
+    }
+    if (uiState.onlyFitsBank && uiState.bankroll > 0) {
+      base = base.filter((c) => c.fitsBankroll);
+    }
+    const { key, dir } = uiState.craftSort;
     const mult = dir === "asc" ? 1 : -1;
     return [...base].sort((a, b) => {
       let diff = 0;
@@ -110,7 +178,7 @@ export default function Home() {
   const sortedTraps = createMemo(() => {
     const d = data();
     if (!d) return [];
-    const { key, dir } = trapSort();
+    const { key, dir } = uiState.trapSort;
     const mult = dir === "asc" ? 1 : -1;
     return [...d.marketTraps].sort((a, b) => {
       let diff = 0;
@@ -123,6 +191,9 @@ export default function Home() {
           break;
         case "estCraftDiv":
           diff = a.estCraftDiv - b.estCraftDiv;
+          break;
+        case "netMarginDiv":
+          diff = a.netMarginDiv - b.netMarginDiv;
           break;
         case "listingsIB":
           diff = a.listingsIB - b.listingsIB;
@@ -138,7 +209,7 @@ export default function Home() {
   const selectedCraft = createMemo(() => {
     const list = visibleCrafts();
     if (list.length === 0) return data()?.crafts[0] ?? null;
-    return list.find((c) => c.id === selectedCraftId()) ?? list[0];
+    return list.find((c) => c.id === uiState.selectedCraftId) ?? list[0];
   });
 
   const avgVisibleMargin = createMemo(() => {
@@ -158,16 +229,18 @@ export default function Home() {
   const filteredCurrencies = createMemo(() => {
     const d = data();
     if (!d) return [];
-    const q = curSearch().trim().toLowerCase();
-    const cat = curCategory();
+    const q = uiState.curSearch.trim().toLowerCase();
+    const cat = uiState.curCategory;
+    const coreOnly = uiState.onlyCoreCur;
     const filtered = d.currencies.filter((c) => {
+      if (coreOnly && !c.isCoreCraft) return false;
       if (cat !== "Все" && c.categoryRu !== cat) return false;
       if (!q) return true;
       return c.ruName.toLowerCase().includes(q) || c.ninjaName.toLowerCase().includes(q);
     });
-    const { key, dir } = currencySort();
+    const { key, dir } = uiState.currencySort;
     const mult = dir === "asc" ? 1 : -1;
-    const ov = currencyOverrides();
+    const ov = uiState.currencyOverrides;
     return [...filtered].sort((a, b) => {
       let diff = 0;
       switch (key) {
@@ -202,16 +275,32 @@ export default function Home() {
     setGlobalError("");
     try {
       const fresh = await fetchDashboard({
-        league: league(),
-        trials: trials(),
-        bankroll: bankroll(),
+        league: uiState.league,
+        trials: uiState.trials,
+        bankroll: uiState.bankroll,
         refresh: true
       });
-      setLiveData(fresh);
+      setCachedDashboard(fresh);
+      setCachedScanState(fresh.scanStatus);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : "Не удалось обновить курсы");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleToggleFullScan() {
+    setGlobalError("");
+    try {
+      if (currentScan()?.running) {
+        const st = await stopMarketScan();
+        setCachedScanState(st);
+      } else {
+        const st = await startMarketScan(uiState.league, false);
+        setCachedScanState(st);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Ошибка скана Trade2");
     }
   }
 
@@ -224,14 +313,15 @@ export default function Home() {
     setGlobalError("");
     try {
       const res = await runSimulation({
-        league: league(),
-        trials: trials(),
-        bankrollDiv: bankroll(),
+        league: uiState.league,
+        trials: uiState.trials,
+        bankrollDiv: uiState.bankroll,
         floorOverrides: nextFloors,
         currencyOverrides: nextCurrencies,
         persistFloors
       });
-      setLiveData(res);
+      setCachedDashboard(res);
+      setCachedScanState(res.scanStatus);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : "Ошибка пересчёта");
     } finally {
@@ -240,21 +330,21 @@ export default function Home() {
   }
 
   async function handleFloorOverride(craftId: string, ov: FloorOverride) {
-    const next = { ...floorOverrides(), [craftId]: ov };
-    setFloorOverrides(next);
-    await triggerSimulation(next, currencyOverrides(), true);
+    const next = { ...uiState.floorOverrides, [craftId]: ov };
+    setUiState("floorOverrides", next);
+    await triggerSimulation(next, uiState.currencyOverrides, true);
   }
 
   async function handleCurrencyOverride(key: string, valStr: string) {
     const n = Number(valStr.replace(",", "."));
-    const next = { ...currencyOverrides() };
+    const next = { ...uiState.currencyOverrides };
     if (!Number.isFinite(n) || n <= 0) {
       delete next[key];
     } else {
       next[key] = n;
     }
-    setCurrencyOverrides(next);
-    await triggerSimulation(floorOverrides(), next, false);
+    setUiState("currencyOverrides", next);
+    await triggerSimulation(uiState.floorOverrides, next, false);
   }
 
   async function handleRefreshTrade(craftId: string) {
@@ -262,14 +352,14 @@ export default function Home() {
     setTradeError("");
     try {
       const res = await refreshTradeFloor({
-        league: league(),
+        league: uiState.league,
         craftId,
         poesessid: poeSessInput().trim() || undefined
       });
       if (res.error) {
         setTradeError(res.error);
       } else {
-        await triggerSimulation(floorOverrides(), currencyOverrides(), false);
+        await triggerSimulation(uiState.floorOverrides, uiState.currencyOverrides, false);
       }
     } catch (err) {
       setTradeError(err instanceof Error ? err.message : "Ошибка запроса Trade2");
@@ -298,13 +388,13 @@ export default function Home() {
     const list = visibleCrafts();
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      setSelectedCraftId(craftId);
+      setUiState("selectedCraftId", craftId);
     } else if (e.key === "ArrowDown" && idx + 1 < list.length) {
       e.preventDefault();
-      setSelectedCraftId(list[idx + 1].id);
+      setUiState("selectedCraftId", list[idx + 1].id);
     } else if (e.key === "ArrowUp" && idx > 0) {
       e.preventDefault();
-      setSelectedCraftId(list[idx - 1].id);
+      setUiState("selectedCraftId", list[idx - 1].id);
     }
   }
 
@@ -318,8 +408,8 @@ export default function Home() {
           <span>Лига</span>
           <select
             class="ctrl-select"
-            value={league()}
-            onChange={(e) => setLeague(e.currentTarget.value)}
+            value={uiState.league}
+            onChange={(e) => setUiState("league", e.currentTarget.value)}
           >
             <For each={data()?.leagues ?? ["Conquerors of Wraeclast"]}>
               {(lg) => <option value={lg}>{lg}</option>}
@@ -335,10 +425,10 @@ export default function Home() {
             min="0"
             step="5"
             placeholder="Любой"
-            value={bankroll() || ""}
+            value={uiState.bankroll || ""}
             onInput={(e) => {
               const v = Number(e.currentTarget.value);
-              setBankroll(Number.isFinite(v) && v > 0 ? v : 0);
+              setUiState("bankroll", Number.isFinite(v) && v > 0 ? v : 0);
             }}
           />
         </label>
@@ -347,22 +437,32 @@ export default function Home() {
           <span>Итераций</span>
           <select
             class="ctrl-select"
-            value={String(trials())}
-            onChange={(e) => setTrials(Number(e.currentTarget.value))}
+            value={String(uiState.trials)}
+            onChange={(e) => setUiState("trials", Number(e.currentTarget.value))}
           >
-            <option value="2000" selected={trials() === 2000}>2 000</option>
-            <option value="4000" selected={trials() === 4000}>4 000</option>
-            <option value="10000" selected={trials() === 10000}>10 000</option>
+            <option value="2000" selected={uiState.trials === 2000}>2 000</option>
+            <option value="4000" selected={uiState.trials === 4000}>4 000</option>
+            <option value="10000" selected={uiState.trials === 10000}>10 000</option>
           </select>
         </label>
 
         <button
           type="button"
-          class="btn btn-primary"
+          class="btn"
           disabled={busy()}
           onClick={triggerLiveRefresh}
         >
           {busy() ? "Обновление…" : "Обновить курсы"}
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-primary"
+          onClick={handleToggleFullScan}
+        >
+          {currentScan()?.running
+            ? `Стоп скан (${currentScan()!.scanned}/${currentScan()!.total})`
+            : "Сканировать рынок (Trade2)"}
         </button>
       </div>
 
@@ -372,54 +472,78 @@ export default function Home() {
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab() === "crafts"}
+            aria-selected={uiState.activeTab === "crafts"}
             class="view-tab"
-            classList={{ active: activeTab() === "crafts" }}
-            onClick={() => setActiveTab("crafts")}
+            classList={{ active: uiState.activeTab === "crafts" }}
+            onClick={() => setUiState("activeTab", "crafts")}
           >
             Рейтинг крафтов ({data()?.crafts.length ?? 0})
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab() === "currencies"}
+            aria-selected={uiState.activeTab === "currencies"}
             class="view-tab"
-            classList={{ active: activeTab() === "currencies" }}
-            onClick={() => setActiveTab("currencies")}
+            classList={{ active: uiState.activeTab === "currencies" }}
+            onClick={() => setUiState("activeTab", "currencies")}
           >
             Биржа валют ({data()?.currencies.length ?? 0})
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab() === "traps"}
+            aria-selected={uiState.activeTab === "traps"}
             class="view-tab"
-            classList={{ active: activeTab() === "traps" }}
-            onClick={() => setActiveTab("traps")}
+            classList={{ active: uiState.activeTab === "traps" }}
+            onClick={() => setUiState("activeTab", "traps")}
           >
             Ловушки рынка ({data()?.marketTraps.length ?? 0})
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab() === "settings"}
+            aria-selected={uiState.activeTab === "settings"}
             class="view-tab"
-            classList={{ active: activeTab() === "settings" }}
-            onClick={() => setActiveTab("settings")}
+            classList={{ active: uiState.activeTab === "settings" }}
+            onClick={() => setUiState("activeTab", "settings")}
           >
             Настройки Trade2
           </button>
         </div>
 
-        <Show when={activeTab() === "crafts" && bankroll() > 0}>
-          <label class="ctrl" style={{ cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={onlyFitsBank()}
-              onChange={(e) => setOnlyFitsBank(e.currentTarget.checked)}
-            />
-            <span>Скрывать крафты выше банка P90 ({bankroll()} Бож.)</span>
-          </label>
+        <Show when={uiState.activeTab === "crafts"}>
+          <div class="slot-pills">
+            <For each={craftSlots()}>
+              {(slot) => (
+                <button
+                  type="button"
+                  class="slot-pill"
+                  classList={{ active: uiState.slotFilter === slot }}
+                  onClick={() => setUiState("slotFilter", slot)}
+                >
+                  {slot}
+                </button>
+              )}
+            </For>
+            <label class="ctrl" style={{ cursor: "pointer", "margin-left": "0.35rem" }}>
+              <input
+                type="checkbox"
+                checked={uiState.onlyProfitable}
+                onChange={(e) => setUiState("onlyProfitable", e.currentTarget.checked)}
+              />
+              <span>Только прибыльные</span>
+            </label>
+            <Show when={uiState.bankroll > 0}>
+              <label class="ctrl" style={{ cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={uiState.onlyFitsBank}
+                  onChange={(e) => setUiState("onlyFitsBank", e.currentTarget.checked)}
+                />
+                <span>До банка P90 ({uiState.bankroll} Бож.)</span>
+              </label>
+            </Show>
+          </div>
         </Show>
       </div>
 
@@ -432,16 +556,22 @@ export default function Home() {
                 Курс: <strong>1 Бож. = {d().divineToChaos.toFixed(2)} Хаос. = {d().divineToExalted.toFixed(0)} Возв.</strong>
               </span>
               <span class="scope-item">
-                Показано: <strong>{visibleCrafts().length} из {d().crafts.length}</strong> крафтов
+                Ниш: <strong>{visibleCrafts().length} из {d().crafts.length}</strong> (ловушек: <strong>{d().marketTraps.length}</strong>)
               </span>
               <span class="scope-item">
-                Монте-Карло: <strong>{d().trials.toLocaleString("ru-RU")} траев за {d().simDurationMs} мс</strong>
+                Trade2 МВ онлайн: <strong>{currentScan()?.liveCount ?? 0} / {currentScan()?.total ?? d().crafts.length}</strong>
+                <Show when={currentScan()?.running && currentScan()?.currentCraftRu}>
+                  {" "}• скан: {currentScan()!.currentCraftRu}
+                </Show>
               </span>
               <span class="scope-item">
                 {d().sourceNoteRu} • {fmtTime(d().updatedAt)}
               </span>
             </>
           )}
+        </Show>
+        <Show when={currentScan()?.lastError}>
+          <span class="scope-warn">{currentScan()!.lastError}</span>
         </Show>
         <Show when={globalError()}>
           <span class="scope-warn">{globalError()}</span>
@@ -451,7 +581,7 @@ export default function Home() {
       {/* Main Workspace */}
       <div class="work">
         <Switch>
-          <Match when={activeTab() === "crafts"}>
+          <Match when={uiState.activeTab === "crafts"}>
             <Show
               when={data()}
               fallback={<div class="panel" style={{ padding: "1.2rem" }}>Запуск симулятора Монте-Карло…</div>}
@@ -465,28 +595,28 @@ export default function Home() {
                       </caption>
                       <thead>
                         <tr>
-                          <SortTh column="name" state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                          <SortTh column="name" state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "asc"))}>
                             Предмет и оптимальная стратегия
                           </SortTh>
-                          <SortTh column="margin" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="margin" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "desc"))}>
                             Чистая маржа
                           </SortTh>
-                          <SortTh column="ev" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                          <SortTh column="ev" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "asc"))}>
                             Затраты EV
                           </SortTh>
-                          <SortTh column="sellFloor" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="sellFloor" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "desc"))}>
                             Мин. цена
                           </SortTh>
-                          <SortTh column="roi" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="roi" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "desc"))}>
                             ROI
                           </SortTh>
-                          <SortTh column="bank" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                          <SortTh column="bank" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "asc"))}>
                             Банк P90
                           </SortTh>
-                          <SortTh column="base" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                          <SortTh column="base" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "asc"))}>
                             База (МВ)
                           </SortTh>
-                          <SortTh column="listings" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="listings" numeric state={uiState.craftSort} onToggle={(c) => setUiState("craftSort", toggleSort(uiState.craftSort, c, "desc"))}>
                             Лоты МВ
                           </SortTh>
                         </tr>
@@ -497,7 +627,7 @@ export default function Home() {
                           fallback={
                             <tr>
                               <td colspan="8" style={{ padding: "1.2rem", color: "var(--muted)" }}>
-                                Нет крафтов, укладывающихся в банк P90 ({bankroll()} Бож.). Снимите фильтр или увеличьте банк.
+                                Нет крафтов, укладывающихся в банк P90 ({uiState.bankroll} Бож.). Снимите фильтр или увеличьте банк.
                               </td>
                             </tr>
                           }
@@ -507,18 +637,24 @@ export default function Home() {
                               tabindex="0"
                               classList={{
                                 selected: selectedCraft()?.id === item.id,
-                                "over-bank": bankroll() > 0 && !item.fitsBankroll
+                                "over-bank": uiState.bankroll > 0 && !item.fitsBankroll
                               }}
                               onClick={() => {
-                                setSelectedCraftId(item.id);
+                                setUiState("selectedCraftId", item.id);
                                 setTradeError("");
                               }}
                               onKeyDown={(e) => handleRowKeyDown(item.id, idx(), e)}
                             >
                               <th scope="row">
                                 #{item.rank} {item.nameRu}
+                                <span class={item.floor.isLive ? "badge badge-live" : "badge badge-est"}>
+                                  {item.floor.isLive ? "МВ онлайн" : "оценка"}
+                                </span>
+                                <Show when={item.isTrap}>
+                                  <span class="badge badge-trap">Ловушка</span>
+                                </Show>
                                 <span class="row-sub">
-                                  {item.best.baseModeRu} • спрос ~{item.metaDemandPct.toFixed(0)}% меты
+                                  {item.slotRu} • {item.best.baseModeRu} • спрос ~{item.metaDemandPct.toFixed(0)}%
                                 </span>
                               </th>
                               <td
@@ -589,7 +725,7 @@ export default function Home() {
             </Show>
           </Match>
 
-          <Match when={activeTab() === "currencies"}>
+          <Match when={uiState.activeTab === "currencies"}>
             <Show when={data()}>
               {(d) => (
                 <div class="panel">
@@ -600,49 +736,57 @@ export default function Home() {
                         class="ctrl-input"
                         type="search"
                         placeholder="Например: Предзнаменование света, Древняя челюсть…"
-                        value={curSearch()}
-                        onInput={(e) => setCurSearch(e.currentTarget.value)}
+                        value={uiState.curSearch}
+                        onInput={(e) => setUiState("curSearch", e.currentTarget.value)}
                       />
                     </label>
                     <label class="ctrl">
                       <span>Категория</span>
                       <select
                         class="ctrl-select"
-                        value={curCategory()}
-                        onChange={(e) => setCurCategory(e.currentTarget.value)}
+                        value={uiState.curCategory}
+                        onChange={(e) => setUiState("curCategory", e.currentTarget.value)}
                       >
                         <For each={currencyCategories()}>
                           {(cat) => <option value={cat}>{cat}</option>}
                         </For>
                       </select>
                     </label>
+                    <label class="ctrl" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={uiState.onlyCoreCur}
+                        onChange={(e) => setUiState("onlyCoreCur", e.currentTarget.checked)}
+                      />
+                      <span>Только сферы крафта (симулятор)</span>
+                    </label>
                     <span class="status-note">
-                      Изменение цены в колонке «Своя цена (Бож.)» мгновенно пересчитывает Монте-Карло для всех крафтов.
+                      Показано {filteredCurrencies().length} из {d().currencies.length} живых позиций биржи poe.ninja.
                     </span>
                   </div>
                   <div class="table-scroll">
                     <table class="ledger-table">
                       <thead>
                         <tr>
-                          <SortTh column="ruName" state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "asc"))}>
+                          <SortTh column="ruName" state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "asc"))}>
                             Валюта (официальное русское название)
                           </SortTh>
-                          <SortTh column="categoryRu" state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "asc"))}>
+                          <SortTh column="categoryRu" state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "asc"))}>
                             Категория
                           </SortTh>
-                          <SortTh column="divinePrice" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="divinePrice" numeric state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "desc"))}>
                             Божеств.
                           </SortTh>
-                          <SortTh column="chaosPrice" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="chaosPrice" numeric state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "desc"))}>
                             Хаосы
                           </SortTh>
-                          <SortTh column="exaltedPrice" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="exaltedPrice" numeric state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "desc"))}>
                             Возвыш.
                           </SortTh>
-                          <SortTh column="change7dPct" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="change7dPct" numeric state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "desc"))}>
                             7д %
                           </SortTh>
-                          <SortTh column="override" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                          <SortTh column="override" numeric state={uiState.currencySort} onToggle={(c) => setUiState("currencySort", toggleSort(uiState.currencySort, c, "desc"))}>
                             Своя цена (Бож.)
                           </SortTh>
                         </tr>
@@ -677,14 +821,16 @@ export default function Home() {
                                 {q.change7dPct !== 0 ? fmtPct(q.change7dPct) : "—"}
                               </td>
                               <td data-number="">
-                                <input
-                                  class="ctrl-input ctrl-input-num"
-                                  type="text"
-                                  inputmode="decimal"
-                                  placeholder={q.divinePrice.toFixed(2)}
-                                  value={currencyOverrides()[q.key] ?? ""}
-                                  onChange={(e) => handleCurrencyOverride(q.key, e.currentTarget.value)}
-                                />
+                                <Show when={q.isCoreCraft} fallback={<span class="val-muted">—</span>}>
+                                  <input
+                                    class="ctrl-input ctrl-input-num"
+                                    type="text"
+                                    inputmode="decimal"
+                                    placeholder={q.divinePrice.toFixed(2)}
+                                    value={uiState.currencyOverrides[q.key] ?? ""}
+                                    onChange={(e) => handleCurrencyOverride(q.key, e.currentTarget.value)}
+                                  />
+                                </Show>
                               </td>
                             </tr>
                           )}
@@ -697,56 +843,89 @@ export default function Home() {
             </Show>
           </Match>
 
-          <Match when={activeTab() === "traps"}>
+          <Match when={uiState.activeTab === "traps"}>
             <Show when={data()}>
-              {(d) => (
-                <div class="panel table-scroll">
-                  <table class="ledger-table">
-                    <caption>
-                      Проверенные ловушки рынка по Мгновенному выкупу: крафты, где себестоимость выше минимальной цены продажи из-за перенасыщения.
-                    </caption>
-                    <thead>
-                      <tr>
-                        <SortTh column="nameRu" state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "asc"))}>
-                          Предмет и сегмент
-                        </SortTh>
-                        <SortTh column="floorDiv" numeric state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "desc"))}>
-                          Мин. цена МВ
-                        </SortTh>
-                        <SortTh column="estCraftDiv" numeric state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "desc"))}>
-                          Оценка крафта
-                        </SortTh>
-                        <SortTh column="listingsIB" numeric state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "desc"))}>
-                          Лотов МВ
-                        </SortTh>
-                        <SortTh column="reasonRu" state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "asc"))}>
-                          Почему убыточно и где порог окупаемости
-                        </SortTh>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <For each={sortedTraps()}>
-                        {(trap) => (
-                          <tr>
-                            <th scope="row">{trap.nameRu}</th>
-                            <td data-number="" class="val-loss">{trap.floorTextRu}</td>
-                            <td data-number="">~{trap.estCraftDiv.toFixed(1)} Бож.</td>
-                            <td data-number="" class="val-muted">{trap.listingsIB.toLocaleString("ru-RU")}</td>
-                            <td>
-                              {trap.reasonRu}
-                              <span class="row-sub">Порог окупаемости: {trap.breakEvenRu}</span>
-                            </td>
-                          </tr>
-                        )}
-                      </For>
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              <div class="panel table-scroll">
+                <table class="ledger-table">
+                  <caption>
+                    Рассчитывается динамически из Монте-Карло EV и цен рынка (без хардкода). Нажмите любую строку, чтобы открыть смету и проверить крафт.
+                  </caption>
+                  <thead>
+                    <tr>
+                      <SortTh column="nameRu" state={uiState.trapSort} onToggle={(c) => setUiState("trapSort", toggleSort(uiState.trapSort, c, "asc"))}>
+                        Предмет и слот
+                      </SortTh>
+                      <SortTh column="floorDiv" numeric state={uiState.trapSort} onToggle={(c) => setUiState("trapSort", toggleSort(uiState.trapSort, c, "desc"))}>
+                        Мин. цена МВ
+                      </SortTh>
+                      <SortTh column="estCraftDiv" numeric state={uiState.trapSort} onToggle={(c) => setUiState("trapSort", toggleSort(uiState.trapSort, c, "desc"))}>
+                        Затраты EV
+                      </SortTh>
+                      <SortTh column="netMarginDiv" numeric state={uiState.trapSort} onToggle={(c) => setUiState("trapSort", toggleSort(uiState.trapSort, c, "asc"))}>
+                        Маржа / Убыток
+                      </SortTh>
+                      <SortTh column="listingsIB" numeric state={uiState.trapSort} onToggle={(c) => setUiState("trapSort", toggleSort(uiState.trapSort, c, "desc"))}>
+                        Лотов МВ
+                      </SortTh>
+                      <SortTh column="reasonRu" state={uiState.trapSort} onToggle={(c) => setUiState("trapSort", toggleSort(uiState.trapSort, c, "asc"))}>
+                        Расчёт причины и порог окупаемости
+                      </SortTh>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For
+                      each={sortedTraps()}
+                      fallback={
+                        <tr>
+                          <td colspan="6" style={{ padding: "1.2rem", color: "var(--muted)" }}>
+                            По текущим курсам и ценам рынка убыточных ловушек не обнаружено.
+                          </td>
+                        </tr>
+                      }
+                    >
+                      {(trap) => (
+                        <tr
+                          tabindex="0"
+                          onClick={() => {
+                            setUiState("selectedCraftId", trap.craftId);
+                            setUiState("onlyProfitable", false);
+                            setUiState("slotFilter", "Все слоты");
+                            setUiState("activeTab", "crafts");
+                          }}
+                        >
+                          <th scope="row">
+                            {trap.nameRu}
+                            <span class={trap.isLive ? "badge badge-live" : "badge badge-est"}>
+                              {trap.isLive ? "МВ онлайн" : "оценка"}
+                            </span>
+                            <span class="row-sub">{trap.slotRu}</span>
+                          </th>
+                          <td data-number="" class="val-loss">{trap.floorTextRu}</td>
+                          <td data-number="">{fmtDiv(trap.estCraftDiv)}</td>
+                          <td
+                            data-number=""
+                            classList={{
+                              "val-loss": trap.netMarginDiv <= 0,
+                              "val-profit": trap.netMarginDiv > 0
+                            }}
+                          >
+                            {fmtSignedDiv(trap.netMarginDiv)} ({fmtPct(trap.roiPct)})
+                          </td>
+                          <td data-number="" class="val-muted">{trap.listingsIB.toLocaleString("ru-RU")}</td>
+                          <td>
+                            {trap.reasonRu}
+                            <span class="row-sub">{trap.breakEvenRu}</span>
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
             </Show>
           </Match>
 
-          <Match when={activeTab() === "settings"}>
+          <Match when={uiState.activeTab === "settings"}>
             <div class="panel settings-card">
               <h2 class="subhead" style={{ "font-size": "1.05rem" }}>
                 Подключение живого Мгновенного выкупа (pathofexile.com/api/trade2)

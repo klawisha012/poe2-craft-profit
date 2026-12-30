@@ -1,5 +1,5 @@
 import { Component, For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import { SortState, SortTh, compareText, toggleSort } from "~/components/SortTh";
+import { SortTh, compareText, toggleSort } from "~/components/SortTh";
 import {
   CraftEvaluation,
   FloorOverride,
@@ -10,6 +10,7 @@ import {
   fmtSmartPrice,
   fmtTime
 } from "~/lib/api";
+import { setUiState, uiState } from "~/lib/store";
 
 interface CraftInspectorProps {
   craft: CraftEvaluation;
@@ -22,14 +23,7 @@ interface CraftInspectorProps {
   onRefreshTrade: (craftId: string) => void;
 }
 
-type BreakdownSortKey = "ruName" | "avgQty" | "unitDiv" | "avgCostDiv";
-
 export const CraftInspector: Component<CraftInspectorProps> = (props) => {
-  const [selectedVariantId, setSelectedVariantId] = createSignal<string>(props.craft.best.variantId);
-  const [breakdownSort, setBreakdownSort] = createSignal<SortState<BreakdownSortKey>>({
-    key: "avgCostDiv",
-    dir: "desc"
-  });
   const [whiteInput, setWhiteInput] = createSignal(String(props.craft.floor.whiteBaseDiv));
   const [prepInput, setPrepInput] = createSignal(String(props.craft.floor.prepBaseDiv));
   const [sellFloorInput, setSellFloorInput] = createSignal(String(props.craft.floor.sellFloorDiv));
@@ -39,7 +33,6 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
   // Sync draft editor fields whenever the selected craft or its floor updates.
   createEffect(() => {
     const c = props.craft;
-    setSelectedVariantId(c.best.variantId);
     setWhiteInput(String(c.floor.whiteBaseDiv));
     setPrepInput(String(c.floor.prepBaseDiv));
     setSellFloorInput(String(c.floor.sellFloorDiv));
@@ -48,8 +41,12 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
   });
 
   const activeVariant = createMemo<VariantSimResult>(() => {
-    const id = selectedVariantId();
-    return props.craft.variants.find((v) => v.variantId === id) ?? props.craft.best;
+    const savedId = uiState.selectedVariants[props.craft.id];
+    if (savedId) {
+      const found = props.craft.variants.find((v) => v.variantId === savedId);
+      if (found) return found;
+    }
+    return props.craft.best;
   });
 
   const grossBreakdownTotal = createMemo(() =>
@@ -57,7 +54,7 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
   );
 
   const sortedBreakdown = createMemo(() => {
-    const { key, dir } = breakdownSort();
+    const { key, dir } = uiState.breakdownSort;
     const mult = dir === "asc" ? 1 : -1;
     return [...activeVariant().breakdown].sort((a, b) => {
       let diff = 0;
@@ -242,7 +239,7 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
                 type="button"
                 class="variant-btn"
                 classList={{ active: activeVariant().variantId === v.variantId }}
-                onClick={() => setSelectedVariantId(v.variantId)}
+                onClick={() => setUiState("selectedVariants", props.craft.id, v.variantId)}
               >
                 <div class="variant-row">
                   <span>
@@ -271,16 +268,16 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
         <table class="mini-table">
           <thead>
             <tr>
-              <SortTh column="ruName" state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "asc"))}>
+              <SortTh column="ruName" state={uiState.breakdownSort} onToggle={(c) => setUiState("breakdownSort", toggleSort(uiState.breakdownSort, c, "asc"))}>
                 Валюта / База
               </SortTh>
-              <SortTh column="avgQty" numeric state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "desc"))}>
+              <SortTh column="avgQty" numeric state={uiState.breakdownSort} onToggle={(c) => setUiState("breakdownSort", toggleSort(uiState.breakdownSort, c, "desc"))}>
                 Ср. шт.
               </SortTh>
-              <SortTh column="unitDiv" numeric state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "desc"))}>
+              <SortTh column="unitDiv" numeric state={uiState.breakdownSort} onToggle={(c) => setUiState("breakdownSort", toggleSort(uiState.breakdownSort, c, "desc"))}>
                 Цена
               </SortTh>
-              <SortTh column="avgCostDiv" numeric state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "desc"))}>
+              <SortTh column="avgCostDiv" numeric state={uiState.breakdownSort} onToggle={(c) => setUiState("breakdownSort", toggleSort(uiState.breakdownSort, c, "desc"))}>
                 Затраты
               </SortTh>
             </tr>
