@@ -297,9 +297,10 @@ html, body {
   background: var(--select-bg);
 }
 
+.ledger-table tbody tr.selected td,
 .ledger-table tbody tr.selected th[scope="row"] {
   background: var(--select-bg);
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-bottom-color: #d6b68a;
 }
 
 .ledger-table tbody tr.over-bank {
@@ -575,9 +576,9 @@ html, body {
 
 .exit-box {
   background: var(--profit-bg);
-  border-left: 3px solid var(--profit);
+  border: 1px solid #b7dfc4;
   padding: 0.55rem 0.75rem;
-  border-radius: 4px;
+  border-radius: 5px;
   font-size: 0.83rem;
   color: var(--ink);
 }
