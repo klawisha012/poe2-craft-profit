@@ -111,3 +111,25 @@ func TestTrapsAreDynamicNotHardcoded(t *testing.T) {
 		t.Fatal("dagger_800 should enter traps once sell floor crashes below crafting EV")
 	}
 }
+
+func TestCraftFlowIsOneCurrencyPerStep(t *testing.T) {
+	snap := mockSnapshot()
+	evals := EvaluateAll(snap, 500, 0, 123)
+	for _, e := range evals {
+		for _, v := range e.Variants {
+			if len(v.Flow) < 3 {
+				t.Fatalf("variant %s/%s has too few flow steps: %d", e.ID, v.VariantID, len(v.Flow))
+			}
+			if v.Flow[len(v.Flow)-1].Kind != "finish" {
+				t.Fatalf("variant %s/%s must end with finish node, got %s", e.ID, v.VariantID, v.Flow[len(v.Flow)-1].Kind)
+			}
+			for _, st := range v.Flow {
+				if st.Kind == "orb" || st.Kind == "omen" || st.Kind == "decision" {
+					if st.CurrencyKey == "" || st.CurrencyRu == "" {
+						t.Fatalf("variant %s/%s step %d missing single currency info", e.ID, v.VariantID, st.StepNum)
+					}
+				}
+			}
+		}
+	}
+}

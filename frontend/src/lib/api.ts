@@ -64,6 +64,32 @@ export interface StrategyStepDesc {
   keyStep?: boolean;
 }
 
+export interface FlowSubStep {
+  currencyKey: string;
+  currencyRu: string;
+  actionRu: string;
+  unitPriceDiv: number;
+  imageUrl?: string;
+}
+
+export interface FlowStep {
+  stepNum: number;
+  kind: "base" | "omen" | "orb" | "decision" | "finish";
+  actionRu: string;
+  currencyKey?: string;
+  currencyRu: string;
+  qtyLabel?: string;
+  unitPriceDiv?: number;
+  imageUrl?: string;
+  detailRu?: string;
+  chancePct?: number;
+  onSuccessRu?: string;
+  onFailRu?: string;
+  failKind?: "" | "loop" | "reset" | "exit" | "restart";
+  resetSteps?: FlowSubStep[];
+  isKey?: boolean;
+}
+
 export interface VariantSimResult {
   variantId: string;
   nameRu: string;
@@ -85,6 +111,7 @@ export interface VariantSimResult {
   recommendedBankDiv: number;
   breakdown: CurrencyUsage[];
   stepsRu: StrategyStepDesc[];
+  flow: FlowStep[];
   isWinner: boolean;
 }
 

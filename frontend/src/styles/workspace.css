@@ -475,6 +475,290 @@ html, body {
   background: var(--surface);
 }
 
+/* Visual 1-currency-per-step crafting flowchart */
+.flow-diagram {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.flow-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-node {
+  border: 1.5px solid var(--rule-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 0.52rem 0.68rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+}
+
+.flow-kind-base {
+  background: var(--surface-alt);
+  border-color: var(--rule-strong);
+}
+
+.flow-kind-omen {
+  background: #fdf9f0;
+  border-style: dashed;
+  border-color: #d4a36a;
+}
+
+.flow-kind-decision {
+  background: var(--select-bg);
+  border-color: var(--accent);
+}
+
+.flow-kind-finish {
+  background: var(--profit-bg);
+  border-color: #7cc493;
+}
+
+.flow-key {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.flow-node-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+}
+
+.flow-num {
+  font-weight: 700;
+  color: var(--ink-strong);
+  background: rgba(22, 24, 28, 0.07);
+  border-radius: 3px;
+  padding: 0.05rem 0.32rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-tag {
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 0.67rem;
+}
+
+.flow-kind-omen .flow-tag {
+  color: var(--accent);
+}
+
+.flow-kind-decision .flow-tag {
+  color: var(--accent);
+}
+
+.flow-kind-finish .flow-tag {
+  color: var(--profit);
+}
+
+.flow-action {
+  color: var(--muted);
+  margin-left: auto;
+}
+
+.flow-chance {
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid #dec39d;
+  border-radius: 99px;
+  padding: 0.03rem 0.42rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-node-main {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.flow-icon {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: #1b1d22;
+  padding: 2px;
+}
+
+.flow-currency-col {
+  min-width: 0;
+  flex: 1;
+}
+
+.flow-currency-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.38rem;
+}
+
+.flow-currency-name {
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--ink-strong);
+}
+
+.flow-kind-finish .flow-currency-name {
+  color: var(--profit);
+}
+
+.flow-qty {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-strong);
+  background: rgba(22, 24, 28, 0.08);
+  border-radius: 4px;
+  padding: 0.04rem 0.34rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-price {
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-detail {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 0.1rem;
+  line-height: 1.32;
+}
+
+.flow-edge {
+  display: flex;
+  flex-direction: column;
+  padding-left: 0.85rem;
+}
+
+.flow-edge-branch {
+  gap: 0.25rem;
+  padding-block: 0.15rem;
+}
+
+.flow-spine {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--rule-strong);
+}
+
+.flow-edge-branch .flow-spine {
+  color: var(--profit);
+}
+
+.flow-arrow-svg {
+  flex-shrink: 0;
+  display: block;
+}
+
+.flow-pass-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--profit);
+}
+
+.flow-branch {
+  margin-left: 1.25rem;
+  margin-bottom: 0.25rem;
+  border-left: 2px solid var(--rule-strong);
+  border-radius: 0 5px 5px 0;
+  padding: 0.32rem 0.55rem;
+  font-size: 0.76rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.flow-branch-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 550;
+}
+
+.flow-branch-glyph {
+  font-weight: 700;
+}
+
+.flow-branch-reset {
+  background: #fdf6e9;
+  border-left-color: var(--accent);
+  color: var(--ink);
+}
+
+.flow-branch-loop {
+  background: var(--surface-alt);
+  border-left-color: var(--muted);
+  color: var(--muted);
+}
+
+.flow-branch-exit {
+  background: var(--profit-bg);
+  border-left-color: var(--profit);
+  color: var(--profit);
+}
+
+.flow-branch-restart {
+  background: var(--loss-bg);
+  border-left-color: var(--loss);
+  color: var(--loss);
+}
+
+.flow-reset-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.flow-reset-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: var(--surface);
+  border: 1px solid #dec39d;
+  border-radius: 4px;
+  padding: 0.16rem 0.4rem;
+  font-size: 0.74rem;
+}
+
+.flow-icon-sm {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 3px;
+  background: #1b1d22;
+  padding: 1px;
+}
+
+.flow-reset-name {
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.flow-reset-price {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-reset-sep {
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .slot-pills {
   display: flex;
   flex-wrap: wrap;

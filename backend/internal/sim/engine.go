@@ -41,6 +41,7 @@ type VariantSimResult struct {
 	RecommendedBankDiv float64                    `json:"recommendedBankDiv"`
 	Breakdown          []CurrencyUsage            `json:"breakdown"`
 	StepsRu            []catalog.StrategyStepDesc `json:"stepsRu"`
+	Flow               []FlowStep                 `json:"flow"`
 	IsWinner           bool                       `json:"isWinner"`
 }
 
@@ -99,6 +100,12 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 		trials = 25000
 	}
 	curDefs := catalog.CurrencyByKey()
+	images := make(map[string]string, len(snap.Currencies))
+	for _, q := range snap.Currencies {
+		if q.ImageURL != "" {
+			images[q.Key] = q.ImageURL
+		}
+	}
 	bps := catalog.Blueprints()
 	evals := make([]CraftEvaluation, 0, len(bps))
 
@@ -123,6 +130,7 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 				baseCost = floor.WhiteBaseDiv
 			}
 			res := SimulateVariant(v, baseCost, floor.SellFloorDiv, floor.SellHighDiv, snap.PriceMapDiv, curDefs, trials, seed+uint64(i*97+j*13))
+			res.Flow = buildCraftFlow(v, baseCost, floor.SellFloorDiv, bp.TargetSpecRu, snap.PriceMapDiv, images, curDefs)
 			variants = append(variants, res)
 			if res.NetMarginFloorDiv > variants[bestIdx].NetMarginFloorDiv {
 				bestIdx = j

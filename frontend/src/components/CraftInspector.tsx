@@ -1,4 +1,5 @@
 import { Component, For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { CraftFlowDiagram } from "~/components/CraftFlowDiagram";
 import { SortTh, compareText, toggleSort } from "~/components/SortTh";
 import {
   CraftEvaluation,
@@ -207,22 +208,14 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
         </div>
       </Show>
 
-      {/* Primary focus: Step-by-step craft plan */}
+      {/* Primary focus: Visual 1-currency-per-step craft flowchart */}
       <div>
-        <h3 class="subhead">Шаги по крафту</h3>
-        <ol class="step-ol">
-          <For each={activeVariant().stepsRu}>
-            {(step) => (
-              <li class="step-li" classList={{ key: Boolean(step.keyStep) }}>
-                <div class="step-title">{step.titleRu}</div>
-                <div>{step.detailRu}</div>
-                <Show when={step.orbsRu.length > 0}>
-                  <div class="step-orbs">Валюта: {step.orbsRu.join(" · ")}</div>
-                </Show>
-              </li>
-            )}
-          </For>
-        </ol>
+        <h3 class="subhead">Схема крафта (1 валюта = 1 шаг)</h3>
+        <CraftFlowDiagram
+          steps={activeVariant().flow ?? []}
+          divToChaos={props.divToChaos}
+          divToExalted={props.divToExalted}
+        />
       </div>
 
       <div class="exit-box">
