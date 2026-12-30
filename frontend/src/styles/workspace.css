@@ -519,7 +519,7 @@ html, body {
 }
 
 .flow-key {
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: var(--accent);
 }
 
 .flow-node-top {
@@ -673,9 +673,9 @@ html, body {
 .flow-branch {
   margin-left: 1.25rem;
   margin-bottom: 0.25rem;
-  border-left: 2px solid var(--rule-strong);
-  border-radius: 0 5px 5px 0;
-  padding: 0.32rem 0.55rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  padding: 0.34rem 0.58rem;
   font-size: 0.76rem;
   display: flex;
   flex-direction: column;
@@ -695,25 +695,25 @@ html, body {
 
 .flow-branch-reset {
   background: #fdf6e9;
-  border-left-color: var(--accent);
+  border-color: #dec39d;
   color: var(--ink);
 }
 
 .flow-branch-loop {
   background: var(--surface-alt);
-  border-left-color: var(--muted);
+  border-color: var(--rule-strong);
   color: var(--muted);
 }
 
 .flow-branch-exit {
   background: var(--profit-bg);
-  border-left-color: var(--profit);
+  border-color: #b7dfc4;
   color: var(--profit);
 }
 
 .flow-branch-restart {
   background: var(--loss-bg);
-  border-left-color: var(--loss);
+  border-color: #f5c2c2;
   color: var(--loss);
 }
 
