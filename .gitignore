@@ -15,3 +15,5 @@ frontend/dist/
 
 # Taste Skill temp workspace
 .taste-skill/
+.impeccable/
+frontend/.impeccable/
