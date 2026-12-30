@@ -88,12 +88,13 @@ type MarketSnapshot struct {
 }
 
 type rateRule struct {
-	RuleName string        `json:"ruleName"`
-	MaxHits  int           `json:"maxHits"`
-	Period   time.Duration `json:"period"`
-	Penalty  time.Duration `json:"penalty"`
-	CurHits  int           `json:"curHits"`
-	StateAt  time.Time     `json:"stateAt"`
+	RuleName  string        `json:"ruleName"`
+	MaxHits   int           `json:"maxHits"`
+	Period    time.Duration `json:"period"`
+	Penalty   time.Duration `json:"penalty"`
+	CurHits   int           `json:"curHits"`
+	ExtraHits int           `json:"extraHits"`
+	StateAt   time.Time     `json:"stateAt"`
 }
 
 type persistedLimiterState struct {
@@ -137,13 +138,13 @@ func newTradeLimiter(statePath string) *tradeLimiter {
 	return l
 }
 
-// browserSafeCap reserves at least 50% (min 2 hits) of every GGG window exclusively for the user's browser
-// so background scans can never push the shared IP/Account into a 429 lockout.
+// browserSafeCap reserves ~33% (min 2 hits) of every GGG window exclusively for the user's browser
+// (e.g. 5->3, 15->10, 30->20, 600->400) so scans stay smooth while the browser always keeps generous headroom.
 func browserSafeCap(maxHits int) int {
 	if maxHits <= 2 {
 		return 1
 	}
-	reserve := (maxHits + 1) / 2
+	reserve := (maxHits + 2) / 3
 	if reserve < 2 {
 		reserve = 2
 	}
@@ -222,20 +223,43 @@ func pruneHistory(hist []time.Time, now time.Time) []time.Time {
 	return out
 }
 
-// nextDelayLocked computes how long to wait before sending the next search/fetch while preserving 50% browser headroom.
+// remainingExtraHits estimates how many external (browser) hits are still inside r.Period at time now.
+func remainingExtraHits(r rateRule, now time.Time) int {
+	if r.ExtraHits <= 0 || r.StateAt.IsZero() || r.Period <= 0 {
+		return 0
+	}
+	elapsed := now.Sub(r.StateAt)
+	if elapsed <= 0 {
+		return r.ExtraHits
+	}
+	if elapsed >= r.Period {
+		return 0
+	}
+	fracLeft := float64(r.Period-elapsed) / float64(r.Period)
+	rem := int(fracLeft*float64(r.ExtraHits) + 0.9999)
+	if rem > r.ExtraHits {
+		return r.ExtraHits
+	}
+	if rem < 0 {
+		return 0
+	}
+	return rem
+}
+
+// nextDelayLocked computes the exact wait before the next search/fetch while preserving browser headroom.
 func (l *tradeLimiter) nextDelayLocked(now time.Time, isSearch bool) (delay time.Duration, reason string) {
 	if now.Before(l.cooldownUntil) {
 		return l.cooldownUntil.Sub(now), fmt.Sprintf("активна пауза GGG до %s", l.cooldownUntil.Format("15:04:05"))
 	}
 
-	minGap := 1500 * time.Millisecond
+	minGap := 1200 * time.Millisecond
 	last := l.lastFetch
 	rules := l.fetchRules
 	hist := pruneHistory(l.fetchHistory, now)
 	l.fetchHistory = hist
 	if isSearch {
-		// 5.5s spacing guarantees the 5:10 tier never exceeds 2/5 even during continuous scanning.
-		minGap = 5500 * time.Millisecond
+		// 3.6s spacing stays <= 3/5 on the 10s window with zero artificial 15s stalls.
+		minGap = 3600 * time.Millisecond
 		last = l.lastSearch
 		rules = l.searchRules
 		hist = pruneHistory(l.searchHistory, now)
@@ -266,44 +290,33 @@ func (l *tradeLimiter) nextDelayLocked(now time.Time, isSearch bool) (delay time
 			}
 		}
 
-		effectiveCount := localCount
-		// Server-reported state includes the user's own browser activity on the shared IP/Account.
-		serverValid := !r.StateAt.IsZero() && now.Sub(r.StateAt) < r.Period
-		if serverValid && r.CurHits > effectiveCount {
-			effectiveCount = r.CurHits
-			// When server reports higher usage (browser activity), wait for the window to roll over cleanly.
-			if oldest.IsZero() || r.StateAt.After(oldest) {
-				oldest = r.StateAt
-			}
-		}
+		extra := remainingExtraHits(r, now)
+		effectiveCount := localCount + extra
 
 		if effectiveCount >= safeCap {
+			// Compute exact time until either the oldest local request ages out OR 1 external hit decays.
 			var waitFor time.Duration
-			if serverValid && r.CurHits >= safeCap && localCount < safeCap {
-				// Browser traffic filled the window; back off gracefully rather than racing the user.
-				waitFor = minDuration(r.Period-now.Sub(r.StateAt)+time.Second, 65*time.Second)
-				if waitFor < 10*time.Second {
-					waitFor = 10 * time.Second
+			if !oldest.IsZero() {
+				waitFor = r.Period - now.Sub(oldest) + 500*time.Millisecond
+			}
+			if extra > 0 {
+				// Next threshold where remainingExtraHits drops by 1.
+				targetFrac := float64(extra-1) / float64(r.ExtraHits)
+				untilDecay := r.StateAt.Add(time.Duration(float64(r.Period) * (1.0 - targetFrac))).Sub(now) + 500*time.Millisecond
+				if untilDecay > 0 && (waitFor <= 0 || untilDecay < waitFor) {
+					waitFor = untilDecay
 				}
-			} else if !oldest.IsZero() {
-				waitFor = r.Period - now.Sub(oldest) + time.Second
-			} else {
-				waitFor = r.Period
+			}
+			if waitFor <= 0 {
+				waitFor = 2 * time.Second
 			}
 			if waitFor > delay {
 				delay = waitFor
-				reason = fmt.Sprintf("резерв 50%% лимита для браузера (%s %d/%d за %dс)", r.RuleName, effectiveCount, r.MaxHits, int(r.Period.Seconds()))
+				reason = fmt.Sprintf("резерв браузера (%s %d/%d за %dс)", r.RuleName, effectiveCount, r.MaxHits, int(r.Period.Seconds()))
 			}
 		}
 	}
 	return delay, reason
-}
-
-func minDuration(a, b time.Duration) time.Duration {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func (l *tradeLimiter) wait(ctx context.Context, isSearch bool, maxWait time.Duration, onWait func(until time.Time, reason string)) error {
@@ -372,6 +385,23 @@ func (l *tradeLimiter) updateFromHeaders(h http.Header, isSearch bool) {
 	}
 
 	l.mu.Lock()
+	now := time.Now()
+	hist := l.fetchHistory
+	if isSearch {
+		hist = l.searchHistory
+	}
+	for i := range combined {
+		winStart := now.Add(-combined[i].Period)
+		localAtState := 0
+		for _, ts := range hist {
+			if ts.After(winStart) {
+				localAtState++
+			}
+		}
+		if combined[i].CurHits > localAtState {
+			combined[i].ExtraHits = combined[i].CurHits - localAtState
+		}
+	}
 	if len(combined) > 0 {
 		if isSearch {
 			l.searchRules = combined
@@ -380,7 +410,7 @@ func (l *tradeLimiter) updateFromHeaders(h http.Header, isSearch bool) {
 		}
 	}
 	if maxPenalty > 0 {
-		until := time.Now().Add(maxPenalty)
+		until := now.Add(maxPenalty)
 		if until.After(l.cooldownUntil) {
 			l.cooldownUntil = until
 		}
@@ -452,9 +482,7 @@ func (l *tradeLimiter) budgetSummaryRu() string {
 				used++
 			}
 		}
-		if !r.StateAt.IsZero() && now.Sub(r.StateAt) < r.Period && r.CurHits > used {
-			used = r.CurHits
-		}
+		used += remainingExtraHits(r, now)
 		label := "60с"
 		if sec == 300 {
 			label = "5м"
@@ -465,9 +493,9 @@ func (l *tradeLimiter) budgetSummaryRu() string {
 		}
 	}
 	if len(parts) == 0 {
-		return "Щадящий режим (резерв 50% для браузера)"
+		return "Щадящий режим (резерв браузера)"
 	}
-	return "Резерв 50% для браузера • " + strings.Join(parts, ", ")
+	return "Квота Trade2 • " + strings.Join(parts, ", ")
 }
 
 func parseRateLimit(ruleName, policy, state string) ([]rateRule, time.Duration) {
@@ -705,6 +733,9 @@ func (s *Service) GetScanStatus() ScanStatus {
 	st.Total = len(s.floors)
 	s.mu.RUnlock()
 	st.CooldownUntil = s.limiter.getCooldown()
+	if st.WaitingUntil != nil && !time.Now().Before(*st.WaitingUntil) {
+		st.WaitingUntil = nil
+	}
 	st.BudgetNoteRu = s.limiter.budgetSummaryRu()
 	return st
 }

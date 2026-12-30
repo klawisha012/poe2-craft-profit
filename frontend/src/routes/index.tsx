@@ -35,6 +35,7 @@ export default function Home() {
   const [globalError, setGlobalError] = createSignal("");
   const [poeSessInput, setPoeSessInput] = createSignal("");
   const [sessSavedMsg, setSessSavedMsg] = createSignal("");
+  const [nowMs, setNowMs] = createSignal(Date.now());
 
   attachUiPersistence();
 
@@ -120,6 +121,21 @@ export default function Home() {
 
   const data = createMemo(() => cachedDashboard() ?? initialData() ?? null);
   const currentScan = createMemo(() => cachedScanState() ?? data()?.scanStatus ?? null);
+
+  // Tick a 1s clock only while a scan pause countdown is visible so the timer counts down smoothly.
+  createEffect(() => {
+    if (!currentScan()?.waitingUntil) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    onCleanup(() => clearInterval(id));
+  });
+
+  const waitRemainSec = createMemo(() => {
+    const until = currentScan()?.waitingUntil;
+    if (!until) return 0;
+    const diff = Math.ceil((new Date(until).getTime() - nowMs()) / 1000);
+    return diff > 0 ? diff : 0;
+  });
 
   const craftSlots = createMemo(() => {
     const d = data();
@@ -563,10 +579,10 @@ export default function Home() {
               </span>
               <span class="scope-item">
                 Trade2 МВ онлайн: <strong>{currentScan()?.liveCount ?? 0} / {currentScan()?.total ?? d().crafts.length}</strong>
-                <Show when={currentScan()?.waitingUntil}>
-                  {" "}• пауза до {fmtTime(currentScan()!.waitingUntil!)} (резерв браузера)
+                <Show when={waitRemainSec() > 0}>
+                  {" "}• пауза {waitRemainSec()}с (резерв браузера)
                 </Show>
-                <Show when={!currentScan()?.waitingUntil && currentScan()?.running && currentScan()?.currentCraftRu}>
+                <Show when={waitRemainSec() === 0 && currentScan()?.running && currentScan()?.currentCraftRu}>
                   {" "}• скан: {currentScan()!.currentCraftRu}
                 </Show>
                 <Show when={!currentScan()?.running && currentScan()?.budgetNoteRu}>

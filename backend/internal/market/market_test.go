@@ -41,26 +41,26 @@ func TestParseRateLimitMultiRuleAndActivePenalty(t *testing.T) {
 }
 
 func TestBrowserSafeLimiterReservesHalfAndPersists(t *testing.T) {
-	if got := browserSafeCap(5); got != 2 {
-		t.Fatalf("expected safe cap 2 for max 5 (reserve 3 for browser), got %d", got)
+	if got := browserSafeCap(5); got != 3 {
+		t.Fatalf("expected safe cap 3 for max 5 (reserve 2 for browser), got %d", got)
 	}
-	if got := browserSafeCap(15); got != 7 {
-		t.Fatalf("expected safe cap 7 for max 15, got %d", got)
+	if got := browserSafeCap(15); got != 10 {
+		t.Fatalf("expected safe cap 10 for max 15, got %d", got)
 	}
-	if got := browserSafeCap(30); got != 15 {
-		t.Fatalf("expected safe cap 15 for max 30, got %d", got)
+	if got := browserSafeCap(30); got != 20 {
+		t.Fatalf("expected safe cap 20 for max 30, got %d", got)
 	}
 
 	stateFile := filepath.Join(t.TempDir(), "trade_ratelimit.json")
 	lim := newTradeLimiter(stateFile)
 
-	// Simulate GGG returning BOTH Account and Ip rules where browser already used 15/30 on Ip.
+	// Simulate GGG returning BOTH Account and Ip rules where browser already used 20/30 on Ip.
 	hdr := http.Header{}
 	hdr.Set("X-Rate-Limit-Rules", "Account,Ip")
 	hdr.Set("X-Rate-Limit-Account", "10:10:60")
 	hdr.Set("X-Rate-Limit-Account-State", "1:10:0")
 	hdr.Set("X-Rate-Limit-Ip", "5:10:60,15:60:300,30:300:1800")
-	hdr.Set("X-Rate-Limit-Ip-State", "1:10:0,2:60:0,15:300:0")
+	hdr.Set("X-Rate-Limit-Ip-State", "1:10:0,2:60:0,20:300:0")
 	lim.updateFromHeaders(hdr, true)
 
 	if len(lim.searchRules) != 4 {
@@ -68,7 +68,16 @@ func TestBrowserSafeLimiterReservesHalfAndPersists(t *testing.T) {
 	}
 	// Must fail fast (not burn user's browser quota) when maxWait is small.
 	if err := lim.wait(context.Background(), true, 2*time.Second, nil); err == nil {
-		t.Fatal("expected limiter to yield to browser when Ip state reached 50% cap (15/30)")
+		t.Fatal("expected limiter to yield to browser when Ip state reached safe cap (20/30)")
+	}
+
+	// Verify external browser hits decay smoothly instead of freezing the scanner for the whole 300s window.
+	r := lim.searchRules[3] // 30:300 with ExtraHits=20
+	if rem := remainingExtraHits(r, r.StateAt.Add(150*time.Second)); rem != 10 {
+		t.Fatalf("expected ExtraHits to decay from 20 to 10 halfway through 300s window, got %d", rem)
+	}
+	if rem := remainingExtraHits(r, r.StateAt.Add(301*time.Second)); rem != 0 {
+		t.Fatalf("expected ExtraHits to expire to 0 after 300s, got %d", rem)
 	}
 
 	// Verify state persists across restarts.
