@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { CraftInspector } from "~/components/CraftInspector";
 import { SortTh, compareText, toggleSort } from "~/components/SortTh";
 import {
@@ -80,17 +80,20 @@ export default function Home() {
     if (loaded) {
       setCachedDashboard(loaded);
       setCachedScanState(loaded.scanStatus);
-      if (loaded.crafts.length > 0 && !loaded.crafts.some((c) => c.id === uiState.selectedCraftId)) {
+      // Untrack selectedCraftId so clicking a row never re-runs this effect and overwrites live cachedDashboard.
+      const currentId = untrack(() => uiState.selectedCraftId);
+      if (loaded.crafts.length > 0 && !loaded.crafts.some((c) => c.id === currentId)) {
         setUiState("selectedCraftId", loaded.crafts[0].id);
       }
     }
   });
 
+  const isScanning = createMemo(() => Boolean(cachedScanState()?.running));
+
   // Poll Trade2 scan status while a full-market scan is running and refresh rankings incrementally.
   createEffect(() => {
-    const st = cachedScanState();
-    if (!st?.running) return;
-    let lastScanned = st.scanned;
+    if (!isScanning()) return;
+    let lastScanned = untrack(() => cachedScanState()?.scanned ?? 0);
     const id = setInterval(async () => {
       try {
         const next = await fetchScanStatus();
@@ -889,6 +892,7 @@ export default function Home() {
                           onClick={() => {
                             setUiState("selectedCraftId", trap.craftId);
                             setUiState("onlyProfitable", false);
+                            setUiState("onlyFitsBank", false);
                             setUiState("slotFilter", "Все слоты");
                             setUiState("activeTab", "crafts");
                           }}
