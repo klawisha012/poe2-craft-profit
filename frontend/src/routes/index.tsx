@@ -1,5 +1,6 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal } from "solid-js";
 import { CraftInspector } from "~/components/CraftInspector";
+import { SortState, SortTh, compareText, toggleSort } from "~/components/SortTh";
 import {
   DashboardResponse,
   FloorOverride,
@@ -15,6 +16,9 @@ import {
 } from "~/lib/api";
 
 type ActiveTab = "crafts" | "currencies" | "traps" | "settings";
+type CraftSortKey = "name" | "margin" | "ev" | "sellFloor" | "roi" | "bank" | "base" | "listings";
+type CurrencySortKey = "ruName" | "categoryRu" | "divinePrice" | "chaosPrice" | "exaltedPrice" | "change7dPct" | "override";
+type TrapSortKey = "nameRu" | "floorDiv" | "estCraftDiv" | "listingsIB" | "reasonRu";
 
 export default function Home() {
   const [league, setLeague] = createSignal("Conquerors of Wraeclast");
@@ -38,6 +42,11 @@ export default function Home() {
   // Currency ledger filters
   const [curSearch, setCurSearch] = createSignal("");
   const [curCategory, setCurCategory] = createSignal("Все");
+
+  // Column sort state per table
+  const [craftSort, setCraftSort] = createSignal<SortState<CraftSortKey>>({ key: "margin", dir: "desc" });
+  const [currencySort, setCurrencySort] = createSignal<SortState<CurrencySortKey>>({ key: "divinePrice", dir: "desc" });
+  const [trapSort, setTrapSort] = createSignal<SortState<TrapSortKey>>({ key: "listingsIB", dir: "desc" });
 
   // Trade2 settings
   const [poeSessInput, setPoeSessInput] = createSignal("");
@@ -63,10 +72,67 @@ export default function Home() {
   const visibleCrafts = createMemo(() => {
     const d = data();
     if (!d) return [];
-    if (onlyFitsBank() && bankroll() > 0) {
-      return d.crafts.filter((c) => c.fitsBankroll);
-    }
-    return d.crafts;
+    const base = onlyFitsBank() && bankroll() > 0 ? d.crafts.filter((c) => c.fitsBankroll) : d.crafts;
+    const { key, dir } = craftSort();
+    const mult = dir === "asc" ? 1 : -1;
+    return [...base].sort((a, b) => {
+      let diff = 0;
+      switch (key) {
+        case "name":
+          diff = compareText(a.nameRu, b.nameRu);
+          break;
+        case "margin":
+          diff = a.best.netMarginFloorDiv - b.best.netMarginFloorDiv;
+          break;
+        case "ev":
+          diff = a.best.meanNetCostDiv - b.best.meanNetCostDiv;
+          break;
+        case "sellFloor":
+          diff = a.floor.sellFloorDiv - b.floor.sellFloorDiv;
+          break;
+        case "roi":
+          diff = a.best.roiFloorPct - b.best.roiFloorPct;
+          break;
+        case "bank":
+          diff = a.best.recommendedBankDiv - b.best.recommendedBankDiv;
+          break;
+        case "base":
+          diff = a.best.baseCostDiv - b.best.baseCostDiv;
+          break;
+        case "listings":
+          diff = a.floor.listingsIB - b.floor.listingsIB;
+          break;
+      }
+      return diff !== 0 ? diff * mult : a.rank - b.rank;
+    });
+  });
+
+  const sortedTraps = createMemo(() => {
+    const d = data();
+    if (!d) return [];
+    const { key, dir } = trapSort();
+    const mult = dir === "asc" ? 1 : -1;
+    return [...d.marketTraps].sort((a, b) => {
+      let diff = 0;
+      switch (key) {
+        case "nameRu":
+          diff = compareText(a.nameRu, b.nameRu);
+          break;
+        case "floorDiv":
+          diff = a.floorDiv - b.floorDiv;
+          break;
+        case "estCraftDiv":
+          diff = a.estCraftDiv - b.estCraftDiv;
+          break;
+        case "listingsIB":
+          diff = a.listingsIB - b.listingsIB;
+          break;
+        case "reasonRu":
+          diff = compareText(a.reasonRu, b.reasonRu);
+          break;
+      }
+      return diff * mult;
+    });
   });
 
   const selectedCraft = createMemo(() => {
@@ -94,10 +160,40 @@ export default function Home() {
     if (!d) return [];
     const q = curSearch().trim().toLowerCase();
     const cat = curCategory();
-    return d.currencies.filter((c) => {
+    const filtered = d.currencies.filter((c) => {
       if (cat !== "Все" && c.categoryRu !== cat) return false;
       if (!q) return true;
       return c.ruName.toLowerCase().includes(q) || c.ninjaName.toLowerCase().includes(q);
+    });
+    const { key, dir } = currencySort();
+    const mult = dir === "asc" ? 1 : -1;
+    const ov = currencyOverrides();
+    return [...filtered].sort((a, b) => {
+      let diff = 0;
+      switch (key) {
+        case "ruName":
+          diff = compareText(a.ruName, b.ruName);
+          break;
+        case "categoryRu":
+          diff = compareText(a.categoryRu, b.categoryRu);
+          break;
+        case "divinePrice":
+          diff = a.divinePrice - b.divinePrice;
+          break;
+        case "chaosPrice":
+          diff = a.chaosPrice - b.chaosPrice;
+          break;
+        case "exaltedPrice":
+          diff = a.exaltedPrice - b.exaltedPrice;
+          break;
+        case "change7dPct":
+          diff = a.change7dPct - b.change7dPct;
+          break;
+        case "override":
+          diff = (ov[a.key] ?? -1) - (ov[b.key] ?? -1);
+          break;
+      }
+      return diff !== 0 ? diff * mult : compareText(a.ruName, b.ruName);
     });
   });
 
@@ -365,18 +461,34 @@ export default function Home() {
                   <div class="panel table-scroll">
                     <table class="ledger-table">
                       <caption>
-                        Сортировка по максимальной чистой марже (Мгновенный выкуп). Нажмите строку для просмотра сметы, шагов и ручной правки цен.
+                        Нажмите заголовок любого столбца для сортировки. Нажмите строку для просмотра сметы, шагов и ручной правки цен.
                       </caption>
                       <thead>
                         <tr>
-                          <th scope="col">Предмет и оптимальная стратегия</th>
-                          <th scope="col" data-number="">Чистая маржа</th>
-                          <th scope="col" data-number="">Затраты EV</th>
-                          <th scope="col" data-number="">Мин. цена</th>
-                          <th scope="col" data-number="">ROI</th>
-                          <th scope="col" data-number="">Банк P90</th>
-                          <th scope="col" data-number="">База (МВ)</th>
-                          <th scope="col" data-number="">Лоты МВ</th>
+                          <SortTh column="name" state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                            Предмет и оптимальная стратегия
+                          </SortTh>
+                          <SortTh column="margin" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                            Чистая маржа
+                          </SortTh>
+                          <SortTh column="ev" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                            Затраты EV
+                          </SortTh>
+                          <SortTh column="sellFloor" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                            Мин. цена
+                          </SortTh>
+                          <SortTh column="roi" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                            ROI
+                          </SortTh>
+                          <SortTh column="bank" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                            Банк P90
+                          </SortTh>
+                          <SortTh column="base" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "asc"))}>
+                            База (МВ)
+                          </SortTh>
+                          <SortTh column="listings" numeric state={craftSort()} onToggle={(c) => setCraftSort((s) => toggleSort(s, c, "desc"))}>
+                            Лоты МВ
+                          </SortTh>
                         </tr>
                       </thead>
                       <tbody>
@@ -512,13 +624,27 @@ export default function Home() {
                     <table class="ledger-table">
                       <thead>
                         <tr>
-                          <th scope="col">Валюта (официальное русское название)</th>
-                          <th scope="col">Категория</th>
-                          <th scope="col" data-number="">Божеств.</th>
-                          <th scope="col" data-number="">Хаосы</th>
-                          <th scope="col" data-number="">Возвыш.</th>
-                          <th scope="col" data-number="">7д %</th>
-                          <th scope="col" data-number="">Своя цена (Бож.)</th>
+                          <SortTh column="ruName" state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "asc"))}>
+                            Валюта (официальное русское название)
+                          </SortTh>
+                          <SortTh column="categoryRu" state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "asc"))}>
+                            Категория
+                          </SortTh>
+                          <SortTh column="divinePrice" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                            Божеств.
+                          </SortTh>
+                          <SortTh column="chaosPrice" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                            Хаосы
+                          </SortTh>
+                          <SortTh column="exaltedPrice" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                            Возвыш.
+                          </SortTh>
+                          <SortTh column="change7dPct" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                            7д %
+                          </SortTh>
+                          <SortTh column="override" numeric state={currencySort()} onToggle={(c) => setCurrencySort((s) => toggleSort(s, c, "desc"))}>
+                            Своя цена (Бож.)
+                          </SortTh>
                         </tr>
                       </thead>
                       <tbody>
@@ -581,15 +707,25 @@ export default function Home() {
                     </caption>
                     <thead>
                       <tr>
-                        <th scope="col">Предмет и сегмент</th>
-                        <th scope="col" data-number="">Мин. цена МВ</th>
-                        <th scope="col" data-number="">Оценка крафта</th>
-                        <th scope="col" data-number="">Лотов МВ</th>
-                        <th scope="col">Почему убыточно и где порог окупаемости</th>
+                        <SortTh column="nameRu" state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "asc"))}>
+                          Предмет и сегмент
+                        </SortTh>
+                        <SortTh column="floorDiv" numeric state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "desc"))}>
+                          Мин. цена МВ
+                        </SortTh>
+                        <SortTh column="estCraftDiv" numeric state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "desc"))}>
+                          Оценка крафта
+                        </SortTh>
+                        <SortTh column="listingsIB" numeric state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "desc"))}>
+                          Лотов МВ
+                        </SortTh>
+                        <SortTh column="reasonRu" state={trapSort()} onToggle={(c) => setTrapSort((s) => toggleSort(s, c, "asc"))}>
+                          Почему убыточно и где порог окупаемости
+                        </SortTh>
                       </tr>
                     </thead>
                     <tbody>
-                      <For each={d().marketTraps}>
+                      <For each={sortedTraps()}>
                         {(trap) => (
                           <tr>
                             <th scope="row">{trap.nameRu}</th>

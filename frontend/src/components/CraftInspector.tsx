@@ -1,4 +1,5 @@
 import { Component, For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { SortState, SortTh, compareText, toggleSort } from "~/components/SortTh";
 import {
   CraftEvaluation,
   FloorOverride,
@@ -21,8 +22,14 @@ interface CraftInspectorProps {
   onRefreshTrade: (craftId: string) => void;
 }
 
+type BreakdownSortKey = "ruName" | "avgQty" | "unitDiv" | "avgCostDiv";
+
 export const CraftInspector: Component<CraftInspectorProps> = (props) => {
   const [selectedVariantId, setSelectedVariantId] = createSignal<string>(props.craft.best.variantId);
+  const [breakdownSort, setBreakdownSort] = createSignal<SortState<BreakdownSortKey>>({
+    key: "avgCostDiv",
+    dir: "desc"
+  });
   const [whiteInput, setWhiteInput] = createSignal(String(props.craft.floor.whiteBaseDiv));
   const [prepInput, setPrepInput] = createSignal(String(props.craft.floor.prepBaseDiv));
   const [sellFloorInput, setSellFloorInput] = createSignal(String(props.craft.floor.sellFloorDiv));
@@ -48,6 +55,29 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
   const grossBreakdownTotal = createMemo(() =>
     activeVariant().breakdown.reduce((acc, row) => acc + row.avgCostDiv, 0)
   );
+
+  const sortedBreakdown = createMemo(() => {
+    const { key, dir } = breakdownSort();
+    const mult = dir === "asc" ? 1 : -1;
+    return [...activeVariant().breakdown].sort((a, b) => {
+      let diff = 0;
+      switch (key) {
+        case "ruName":
+          diff = compareText(a.ruName, b.ruName);
+          break;
+        case "avgQty":
+          diff = a.avgQty - b.avgQty;
+          break;
+        case "unitDiv":
+          diff = a.unitDiv - b.unitDiv;
+          break;
+        case "avgCostDiv":
+          diff = a.avgCostDiv - b.avgCostDiv;
+          break;
+      }
+      return diff * mult;
+    });
+  });
 
   function submitOverrides(e: Event) {
     e.preventDefault();
@@ -241,14 +271,22 @@ export const CraftInspector: Component<CraftInspectorProps> = (props) => {
         <table class="mini-table">
           <thead>
             <tr>
-              <th>Валюта / База</th>
-              <th data-number="">Ср. шт.</th>
-              <th data-number="">Цена</th>
-              <th data-number="">Затраты</th>
+              <SortTh column="ruName" state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "asc"))}>
+                Валюта / База
+              </SortTh>
+              <SortTh column="avgQty" numeric state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "desc"))}>
+                Ср. шт.
+              </SortTh>
+              <SortTh column="unitDiv" numeric state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "desc"))}>
+                Цена
+              </SortTh>
+              <SortTh column="avgCostDiv" numeric state={breakdownSort()} onToggle={(c) => setBreakdownSort((s) => toggleSort(s, c, "desc"))}>
+                Затраты
+              </SortTh>
             </tr>
           </thead>
           <tbody>
-            <For each={activeVariant().breakdown}>
+            <For each={sortedBreakdown()}>
               {(row) => (
                 <tr>
                   <td>{row.ruName}</td>
