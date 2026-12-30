@@ -1,10 +1,14 @@
 package market
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klawisha012/poe2-craft-profit/backend/internal/catalog"
 )
@@ -20,16 +24,58 @@ func TestExtractFloorAndHighTrimsSingleOutlier(t *testing.T) {
 	}
 }
 
-func TestParseRateLimitAndRetryAfter(t *testing.T) {
-	rules := parseRateLimit("5:10:60,15:60:300,30:300:1800", "3:10:0,9:60:0,10:300:0")
-	if len(rules) != 3 || rules[0].maxHits != 5 || rules[0].curHits != 3 || rules[2].maxHits != 30 {
+func TestParseRateLimitMultiRuleAndActivePenalty(t *testing.T) {
+	rules, pen := parseRateLimit("Ip", "5:10:60,15:60:300,30:300:1800", "3:10:0,9:60:0,30:300:1797")
+	if len(rules) != 3 || rules[0].MaxHits != 5 || rules[0].CurHits != 3 || rules[2].MaxHits != 30 {
 		t.Fatalf("unexpected parsed rules: %+v", rules)
+	}
+	if pen != 1797*time.Second {
+		t.Fatalf("expected 1797s active penalty from 3rd state field, got %v", pen)
 	}
 	if sec := parseRetryAfterSeconds("", []byte(`{"error":{"message":"Rate limit exceeded; Please wait 1797 seconds before trying again."}}`)); sec != 1797 {
 		t.Fatalf("expected 1797s from body, got %d", sec)
 	}
 	if sec := parseRetryAfterSeconds("42", nil); sec != 42 {
 		t.Fatalf("expected 42s from header, got %d", sec)
+	}
+}
+
+func TestBrowserSafeLimiterReservesHalfAndPersists(t *testing.T) {
+	if got := browserSafeCap(5); got != 2 {
+		t.Fatalf("expected safe cap 2 for max 5 (reserve 3 for browser), got %d", got)
+	}
+	if got := browserSafeCap(15); got != 7 {
+		t.Fatalf("expected safe cap 7 for max 15, got %d", got)
+	}
+	if got := browserSafeCap(30); got != 15 {
+		t.Fatalf("expected safe cap 15 for max 30, got %d", got)
+	}
+
+	stateFile := filepath.Join(t.TempDir(), "trade_ratelimit.json")
+	lim := newTradeLimiter(stateFile)
+
+	// Simulate GGG returning BOTH Account and Ip rules where browser already used 15/30 on Ip.
+	hdr := http.Header{}
+	hdr.Set("X-Rate-Limit-Rules", "Account,Ip")
+	hdr.Set("X-Rate-Limit-Account", "10:10:60")
+	hdr.Set("X-Rate-Limit-Account-State", "1:10:0")
+	hdr.Set("X-Rate-Limit-Ip", "5:10:60,15:60:300,30:300:1800")
+	hdr.Set("X-Rate-Limit-Ip-State", "1:10:0,2:60:0,15:300:0")
+	lim.updateFromHeaders(hdr, true)
+
+	if len(lim.searchRules) != 4 {
+		t.Fatalf("expected both Account (1) and Ip (3) rules tracked together, got %d", len(lim.searchRules))
+	}
+	// Must fail fast (not burn user's browser quota) when maxWait is small.
+	if err := lim.wait(context.Background(), true, 2*time.Second, nil); err == nil {
+		t.Fatal("expected limiter to yield to browser when Ip state reached 50% cap (15/30)")
+	}
+
+	// Verify state persists across restarts.
+	lim.setCooldown(120 * time.Second)
+	lim2 := newTradeLimiter(stateFile)
+	if lim2.getCooldown() == nil {
+		t.Fatal("expected persisted cooldown to survive limiter restart")
 	}
 }
 

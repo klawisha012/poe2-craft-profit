@@ -563,8 +563,14 @@ export default function Home() {
               </span>
               <span class="scope-item">
                 Trade2 МВ онлайн: <strong>{currentScan()?.liveCount ?? 0} / {currentScan()?.total ?? d().crafts.length}</strong>
-                <Show when={currentScan()?.running && currentScan()?.currentCraftRu}>
+                <Show when={currentScan()?.waitingUntil}>
+                  {" "}• пауза до {fmtTime(currentScan()!.waitingUntil!)} (резерв браузера)
+                </Show>
+                <Show when={!currentScan()?.waitingUntil && currentScan()?.running && currentScan()?.currentCraftRu}>
                   {" "}• скан: {currentScan()!.currentCraftRu}
+                </Show>
+                <Show when={!currentScan()?.running && currentScan()?.budgetNoteRu}>
+                  {" "}• {currentScan()!.budgetNoteRu}
                 </Show>
               </span>
               <span class="scope-item">

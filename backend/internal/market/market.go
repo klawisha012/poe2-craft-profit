@@ -55,7 +55,7 @@ type TradeFloorSnapshot struct {
 	LastError    string    `json:"lastError,omitempty"`
 }
 
-// ScanStatus reports live progress of the full-market Trade2 Instant Buyout scanner.
+// ScanStatus reports live progress and GGG rate-limit headroom of the Trade2 scanner.
 type ScanStatus struct {
 	Running        bool       `json:"running"`
 	League         string     `json:"league"`
@@ -64,7 +64,9 @@ type ScanStatus struct {
 	LiveCount      int        `json:"liveCount"`
 	CurrentCraftID string     `json:"currentCraftId,omitempty"`
 	CurrentCraftRu string     `json:"currentCraftRu,omitempty"`
+	WaitingUntil   *time.Time `json:"waitingUntil,omitempty"`
 	CooldownUntil  *time.Time `json:"cooldownUntil,omitempty"`
+	BudgetNoteRu   string     `json:"budgetNoteRu,omitempty"`
 	LastError      string     `json:"lastError,omitempty"`
 	StartedAt      *time.Time `json:"startedAt,omitempty"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
@@ -86,15 +88,25 @@ type MarketSnapshot struct {
 }
 
 type rateRule struct {
-	maxHits int
-	period  time.Duration
-	penalty time.Duration
-	curHits int
-	stateAt time.Time
+	RuleName string        `json:"ruleName"`
+	MaxHits  int           `json:"maxHits"`
+	Period   time.Duration `json:"period"`
+	Penalty  time.Duration `json:"penalty"`
+	CurHits  int           `json:"curHits"`
+	StateAt  time.Time     `json:"stateAt"`
+}
+
+type persistedLimiterState struct {
+	SearchRules   []rateRule  `json:"searchRules"`
+	FetchRules    []rateRule  `json:"fetchRules"`
+	SearchHistory []time.Time `json:"searchHistory"`
+	FetchHistory  []time.Time `json:"fetchHistory"`
+	CooldownUntil time.Time   `json:"cooldownUntil"`
 }
 
 type tradeLimiter struct {
 	mu            sync.Mutex
+	statePath     string
 	searchRules   []rateRule
 	fetchRules    []rateRule
 	searchHistory []time.Time
@@ -104,96 +116,208 @@ type tradeLimiter struct {
 	cooldownUntil time.Time
 }
 
-func newTradeLimiter() *tradeLimiter {
-	// Default conservative PoE 2 trade2 IP limits (updated dynamically from X-Rate-Limit-* headers).
-	return &tradeLimiter{
+func newTradeLimiter(statePath string) *tradeLimiter {
+	// Default GGG PoE 2 trade2 IP policies (updated live from every X-Rate-Limit-Rules response).
+	l := &tradeLimiter{
+		statePath: statePath,
 		searchRules: []rateRule{
-			{maxHits: 5, period: 10 * time.Second},
-			{maxHits: 15, period: 60 * time.Second},
-			{maxHits: 30, period: 300 * time.Second},
+			{RuleName: "Ip", MaxHits: 5, Period: 10 * time.Second, Penalty: 60 * time.Second},
+			{RuleName: "Ip", MaxHits: 15, Period: 60 * time.Second, Penalty: 300 * time.Second},
+			{RuleName: "Ip", MaxHits: 30, Period: 300 * time.Second, Penalty: 1800 * time.Second},
+			{RuleName: "Ip", MaxHits: 600, Period: 21600 * time.Second, Penalty: 3600 * time.Second},
 		},
 		fetchRules: []rateRule{
-			{maxHits: 12, period: 4 * time.Second},
-			{maxHits: 16, period: 12 * time.Second},
-			{maxHits: 50, period: 300 * time.Second},
+			{RuleName: "Ip", MaxHits: 12, Period: 4 * time.Second, Penalty: 10 * time.Second},
+			{RuleName: "Ip", MaxHits: 16, Period: 12 * time.Second, Penalty: 300 * time.Second},
+			{RuleName: "Ip", MaxHits: 50, Period: 300 * time.Second, Penalty: 300 * time.Second},
+			{RuleName: "Ip", MaxHits: 1000, Period: 21600 * time.Second, Penalty: 1800 * time.Second},
 		},
+	}
+	l.loadState()
+	return l
+}
+
+// browserSafeCap reserves at least 50% (min 2 hits) of every GGG window exclusively for the user's browser
+// so background scans can never push the shared IP/Account into a 429 lockout.
+func browserSafeCap(maxHits int) int {
+	if maxHits <= 2 {
+		return 1
+	}
+	reserve := (maxHits + 1) / 2
+	if reserve < 2 {
+		reserve = 2
+	}
+	cap := maxHits - reserve
+	if cap < 1 {
+		return 1
+	}
+	return cap
+}
+
+func (l *tradeLimiter) loadState() {
+	if l.statePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(l.statePath)
+	if err != nil {
+		return
+	}
+	var st persistedLimiterState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return
+	}
+	if len(st.SearchRules) > 0 {
+		l.searchRules = st.SearchRules
+	}
+	if len(st.FetchRules) > 0 {
+		l.fetchRules = st.FetchRules
+	}
+	l.searchHistory = pruneHistory(st.SearchHistory, time.Now())
+	l.fetchHistory = pruneHistory(st.FetchHistory, time.Now())
+	if len(l.searchHistory) > 0 {
+		l.lastSearch = l.searchHistory[len(l.searchHistory)-1]
+	}
+	if len(l.fetchHistory) > 0 {
+		l.lastFetch = l.fetchHistory[len(l.fetchHistory)-1]
+	}
+	if st.CooldownUntil.After(time.Now()) {
+		l.cooldownUntil = st.CooldownUntil
 	}
 }
 
-func (l *tradeLimiter) wait(ctx context.Context, isSearch bool) error {
+func (l *tradeLimiter) saveStateLocked() {
+	if l.statePath == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(l.statePath), 0o755); err != nil {
+		return
+	}
+	now := time.Now()
+	st := persistedLimiterState{
+		SearchRules:   l.searchRules,
+		FetchRules:    l.fetchRules,
+		SearchHistory: pruneHistory(l.searchHistory, now),
+		FetchHistory:  pruneHistory(l.fetchHistory, now),
+		CooldownUntil: l.cooldownUntil,
+	}
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := l.statePath + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err == nil {
+		_ = os.Rename(tmp, l.statePath)
+	}
+}
+
+func pruneHistory(hist []time.Time, now time.Time) []time.Time {
+	// Keep 6h+ of history so the 600:21600 tier is tracked accurately across restarts.
+	cutoff := now.Add(-6*time.Hour - 5*time.Minute)
+	out := make([]time.Time, 0, len(hist))
+	for _, ts := range hist {
+		if ts.After(cutoff) {
+			out = append(out, ts)
+		}
+	}
+	return out
+}
+
+// nextDelayLocked computes how long to wait before sending the next search/fetch while preserving 50% browser headroom.
+func (l *tradeLimiter) nextDelayLocked(now time.Time, isSearch bool) (delay time.Duration, reason string) {
+	if now.Before(l.cooldownUntil) {
+		return l.cooldownUntil.Sub(now), fmt.Sprintf("активна пауза GGG до %s", l.cooldownUntil.Format("15:04:05"))
+	}
+
+	minGap := 1500 * time.Millisecond
+	last := l.lastFetch
+	rules := l.fetchRules
+	hist := pruneHistory(l.fetchHistory, now)
+	l.fetchHistory = hist
+	if isSearch {
+		// 5.5s spacing guarantees the 5:10 tier never exceeds 2/5 even during continuous scanning.
+		minGap = 5500 * time.Millisecond
+		last = l.lastSearch
+		rules = l.searchRules
+		hist = pruneHistory(l.searchHistory, now)
+		l.searchHistory = hist
+	}
+
+	if !last.IsZero() {
+		if rem := minGap - now.Sub(last); rem > delay {
+			delay = rem
+			reason = "щадящий интервал между запросами"
+		}
+	}
+
+	for _, r := range rules {
+		if r.MaxHits <= 1 || r.Period <= 0 {
+			continue
+		}
+		safeCap := browserSafeCap(r.MaxHits)
+		winStart := now.Add(-r.Period)
+		localCount := 0
+		var oldest time.Time
+		for _, ts := range hist {
+			if ts.After(winStart) {
+				if localCount == 0 {
+					oldest = ts
+				}
+				localCount++
+			}
+		}
+
+		effectiveCount := localCount
+		// Server-reported state includes the user's own browser activity on the shared IP/Account.
+		serverValid := !r.StateAt.IsZero() && now.Sub(r.StateAt) < r.Period
+		if serverValid && r.CurHits > effectiveCount {
+			effectiveCount = r.CurHits
+			// When server reports higher usage (browser activity), wait for the window to roll over cleanly.
+			if oldest.IsZero() || r.StateAt.After(oldest) {
+				oldest = r.StateAt
+			}
+		}
+
+		if effectiveCount >= safeCap {
+			var waitFor time.Duration
+			if serverValid && r.CurHits >= safeCap && localCount < safeCap {
+				// Browser traffic filled the window; back off gracefully rather than racing the user.
+				waitFor = minDuration(r.Period-now.Sub(r.StateAt)+time.Second, 65*time.Second)
+				if waitFor < 10*time.Second {
+					waitFor = 10 * time.Second
+				}
+			} else if !oldest.IsZero() {
+				waitFor = r.Period - now.Sub(oldest) + time.Second
+			} else {
+				waitFor = r.Period
+			}
+			if waitFor > delay {
+				delay = waitFor
+				reason = fmt.Sprintf("резерв 50%% лимита для браузера (%s %d/%d за %dс)", r.RuleName, effectiveCount, r.MaxHits, int(r.Period.Seconds()))
+			}
+		}
+	}
+	return delay, reason
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func (l *tradeLimiter) wait(ctx context.Context, isSearch bool, maxWait time.Duration, onWait func(until time.Time, reason string)) error {
 	for {
 		l.mu.Lock()
 		now := time.Now()
-		var delay time.Duration
-
 		if now.Before(l.cooldownUntil) {
+			until := l.cooldownUntil
 			l.mu.Unlock()
 			return fmt.Errorf("лимит GGG Trade2 активен до %s (осталось %d сек)",
-				l.cooldownUntil.Format("15:04:05"), int(time.Until(l.cooldownUntil).Seconds())+1)
+				until.Format("15:04:05"), int(time.Until(until).Seconds())+1)
 		}
 
-		minGap := 1100 * time.Millisecond
-		last := l.lastFetch
-		rules := l.fetchRules
-		hist := l.fetchHistory
-		if isSearch {
-			minGap = 2400 * time.Millisecond
-			last = l.lastSearch
-			rules = l.searchRules
-			hist = l.searchHistory
-		}
-
-		if !last.IsZero() {
-			if rem := minGap - now.Sub(last); rem > delay {
-				delay = rem
-			}
-		}
-
-		// Prune old history beyond 5 minutes and check every sliding window with a 1-hit safety margin.
-		cutoff := now.Add(-6 * time.Minute)
-		pruned := hist[:0]
-		for _, ts := range hist {
-			if ts.After(cutoff) {
-				pruned = append(pruned, ts)
-			}
-		}
-		if isSearch {
-			l.searchHistory = pruned
-		} else {
-			l.fetchHistory = pruned
-		}
-
-		for _, r := range rules {
-			if r.maxHits <= 1 || r.period <= 0 {
-				continue
-			}
-			safeCap := r.maxHits - 1
-			winStart := now.Add(-r.period)
-			count := 0
-			var oldest time.Time
-			for _, ts := range pruned {
-				if ts.After(winStart) {
-					if count == 0 {
-						oldest = ts
-					}
-					count++
-				}
-			}
-			// Also factor server-reported state if recent.
-			if !r.stateAt.IsZero() && now.Sub(r.stateAt) < r.period && r.curHits > count {
-				count = r.curHits
-				if oldest.IsZero() {
-					oldest = r.stateAt
-				}
-			}
-			if count >= safeCap {
-				waitFor := r.period - now.Sub(oldest) + 500*time.Millisecond
-				if waitFor > delay {
-					delay = waitFor
-				}
-			}
-		}
-
+		delay, reason := l.nextDelayLocked(now, isSearch)
 		if delay <= 0 {
 			if isSearch {
 				l.lastSearch = now
@@ -202,14 +326,17 @@ func (l *tradeLimiter) wait(ctx context.Context, isSearch bool) error {
 				l.lastFetch = now
 				l.fetchHistory = append(l.fetchHistory, now)
 			}
+			l.saveStateLocked()
 			l.mu.Unlock()
 			return nil
 		}
 		l.mu.Unlock()
 
-		// Don't block single requests for multi-minute cooldowns; let scan loop pause gracefully.
-		if delay > 90*time.Second {
-			return fmt.Errorf("достигнут мягкий лимит окна Trade2, пауза ~%d сек", int(delay.Seconds()))
+		if maxWait > 0 && delay > maxWait {
+			return fmt.Errorf("берегу лимит GGG Trade2 для вашего браузера (%s) — повторите через %d сек", reason, int(delay.Seconds())+1)
+		}
+		if onWait != nil && delay >= 3*time.Second {
+			onWait(now.Add(delay), reason)
 		}
 
 		timer := time.NewTimer(delay)
@@ -223,27 +350,58 @@ func (l *tradeLimiter) wait(ctx context.Context, isSearch bool) error {
 }
 
 func (l *tradeLimiter) updateFromHeaders(h http.Header, isSearch bool) {
-	// Parse X-Rate-Limit-Ip / X-Rate-Limit-Account rules and current state.
-	policy := h.Get("X-Rate-Limit-Ip")
-	state := h.Get("X-Rate-Limit-Ip-State")
-	if acct := h.Get("X-Rate-Limit-Account"); acct != "" {
-		policy = acct
-		state = h.Get("X-Rate-Limit-Account-State")
+	// GGG spec: X-Rate-Limit-Rules lists ALL active rule dimensions (e.g. "Account,Ip"); enforce every single one.
+	ruleNames := parseRuleNames(h.Get("X-Rate-Limit-Rules"))
+	if len(ruleNames) == 0 {
+		ruleNames = []string{"Ip", "Account"}
 	}
-	if policy == "" {
-		return
+
+	var combined []rateRule
+	var maxPenalty time.Duration
+	for _, name := range ruleNames {
+		policy := h.Get("X-Rate-Limit-" + name)
+		state := h.Get("X-Rate-Limit-" + name + "-State")
+		if policy == "" {
+			continue
+		}
+		rules, activePen := parseRateLimit(name, policy, state)
+		combined = append(combined, rules...)
+		if activePen > maxPenalty {
+			maxPenalty = activePen
+		}
 	}
-	parsed := parseRateLimit(policy, state)
-	if len(parsed) == 0 {
-		return
-	}
+
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if isSearch {
-		l.searchRules = parsed
-	} else {
-		l.fetchRules = parsed
+	if len(combined) > 0 {
+		if isSearch {
+			l.searchRules = combined
+		} else {
+			l.fetchRules = combined
+		}
 	}
+	if maxPenalty > 0 {
+		until := time.Now().Add(maxPenalty)
+		if until.After(l.cooldownUntil) {
+			l.cooldownUntil = until
+		}
+	}
+	l.saveStateLocked()
+	l.mu.Unlock()
+}
+
+func parseRuleNames(header string) []string {
+	if strings.TrimSpace(header) == "" {
+		return nil
+	}
+	parts := strings.Split(header, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		n := strings.TrimSpace(p)
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (l *tradeLimiter) setCooldown(d time.Duration) time.Time {
@@ -256,6 +414,7 @@ func (l *tradeLimiter) setCooldown(d time.Duration) time.Time {
 		l.cooldownUntil = until
 	}
 	out := l.cooldownUntil
+	l.saveStateLocked()
 	l.mu.Unlock()
 	return out
 }
@@ -270,11 +429,54 @@ func (l *tradeLimiter) getCooldown() *time.Time {
 	return nil
 }
 
-func parseRateLimit(policy, state string) []rateRule {
+// budgetSummaryRu returns a compact Russian summary of remaining safe search quota (reserving 50% for the user's browser).
+func (l *tradeLimiter) budgetSummaryRu() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if now.Before(l.cooldownUntil) {
+		return fmt.Sprintf("Пауза GGG до %s", l.cooldownUntil.Format("15:04:05"))
+	}
+	hist := pruneHistory(l.searchHistory, now)
+	parts := make([]string, 0, 2)
+	for _, r := range l.searchRules {
+		sec := int(r.Period.Seconds())
+		if sec != 60 && sec != 300 {
+			continue
+		}
+		cap := browserSafeCap(r.MaxHits)
+		winStart := now.Add(-r.Period)
+		used := 0
+		for _, ts := range hist {
+			if ts.After(winStart) {
+				used++
+			}
+		}
+		if !r.StateAt.IsZero() && now.Sub(r.StateAt) < r.Period && r.CurHits > used {
+			used = r.CurHits
+		}
+		label := "60с"
+		if sec == 300 {
+			label = "5м"
+		}
+		parts = append(parts, fmt.Sprintf("%s: %d/%d", label, used, cap))
+		if len(parts) >= 2 {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		return "Щадящий режим (резерв 50% для браузера)"
+	}
+	return "Резерв 50% для браузера • " + strings.Join(parts, ", ")
+}
+
+func parseRateLimit(ruleName, policy, state string) ([]rateRule, time.Duration) {
 	pParts := strings.Split(policy, ",")
 	sParts := strings.Split(state, ",")
 	now := time.Now()
 	out := make([]rateRule, 0, len(pParts))
+	var maxActivePenalty time.Duration
+
 	for i, p := range pParts {
 		f := strings.Split(strings.TrimSpace(p), ":")
 		if len(f) < 2 {
@@ -290,22 +492,32 @@ func parseRateLimit(policy, state string) []rateRule {
 			penS, _ = strconv.Atoi(f[2])
 		}
 		r := rateRule{
-			maxHits: maxH,
-			period:  time.Duration(perS) * time.Second,
-			penalty: time.Duration(penS) * time.Second,
+			RuleName: ruleName,
+			MaxHits:  maxH,
+			Period:   time.Duration(perS) * time.Second,
+			Penalty:  time.Duration(penS) * time.Second,
 		}
 		if i < len(sParts) {
 			sf := strings.Split(strings.TrimSpace(sParts[i]), ":")
 			if len(sf) >= 1 {
 				if cur, err := strconv.Atoi(sf[0]); err == nil {
-					r.curHits = cur
-					r.stateAt = now
+					r.CurHits = cur
+					r.StateAt = now
+				}
+			}
+			// 3rd field in X-Rate-Limit-*-State is active lockout penalty in seconds!
+			if len(sf) >= 3 {
+				if activePenS, err := strconv.Atoi(sf[2]); err == nil && activePenS > 0 {
+					d := time.Duration(activePenS) * time.Second
+					if d > maxActivePenalty {
+						maxActivePenalty = d
+					}
 				}
 			}
 		}
 		out = append(out, r)
 	}
-	return out
+	return out, maxActivePenalty
 }
 
 var waitSecRe = regexp.MustCompile(`wait\s+(\d+)\s+seconds`)
@@ -357,7 +569,7 @@ func NewService(defaultLeague, poesessid string) *Service {
 		cacheTTL:      5 * time.Minute,
 		floors:        floors,
 		cachePath:     filepath.Join("data", "trade_cache.json"),
-		limiter:       newTradeLimiter(),
+		limiter:       newTradeLimiter(filepath.Join("data", "trade_ratelimit.json")),
 		scanStatus: ScanStatus{
 			League:    defaultLeague,
 			Total:     len(bps),
@@ -493,6 +705,7 @@ func (s *Service) GetScanStatus() ScanStatus {
 	st.Total = len(s.floors)
 	s.mu.RUnlock()
 	st.CooldownUntil = s.limiter.getCooldown()
+	st.BudgetNoteRu = s.limiter.budgetSummaryRu()
 	return st
 }
 
@@ -506,6 +719,7 @@ func (s *Service) StopScan() ScanStatus {
 	s.scanStatus.Running = false
 	s.scanStatus.CurrentCraftID = ""
 	s.scanStatus.CurrentCraftRu = ""
+	s.scanStatus.WaitingUntil = nil
 	s.scanStatus.UpdatedAt = time.Now()
 	s.scanMu.Unlock()
 	return s.GetScanStatus()
@@ -555,13 +769,23 @@ func (s *Service) runFullScan(ctx context.Context, league string, force bool, bp
 		s.scanStatus.Running = false
 		s.scanStatus.CurrentCraftID = ""
 		s.scanStatus.CurrentCraftRu = ""
+		s.scanStatus.WaitingUntil = nil
 		s.scanStatus.UpdatedAt = time.Now()
 		s.scanCancel = nil
 		s.scanMu.Unlock()
 	}()
 
 	snap := s.GetSnapshot(ctx, league, false)
-	freshTTL := 30 * time.Minute
+	// Cache live Trade2 prices for 60 minutes so repeated clicks never burn GGG's shared IP quota.
+	freshTTL := 60 * time.Minute
+
+	onWait := func(until time.Time, _ string) {
+		t := until
+		s.scanMu.Lock()
+		s.scanStatus.WaitingUntil = &t
+		s.scanStatus.UpdatedAt = time.Now()
+		s.scanMu.Unlock()
+	}
 
 	for i, bp := range bps {
 		if ctx.Err() != nil {
@@ -576,7 +800,6 @@ func (s *Service) runFullScan(ctx context.Context, league string, force bool, bp
 		sess := s.poesessid
 		s.mu.RUnlock()
 
-		// Skip fresh live entries on non-forced scans so we don't waste GGG's 30/5min quota.
 		if !force && cur.IsLive && cur.League == league && time.Since(cur.UpdatedAt) < freshTTL {
 			s.scanMu.Lock()
 			s.scanStatus.Scanned = i + 1
@@ -588,10 +811,12 @@ func (s *Service) runFullScan(ctx context.Context, league string, force bool, bp
 		s.scanMu.Lock()
 		s.scanStatus.CurrentCraftID = bp.ID
 		s.scanStatus.CurrentCraftRu = bp.NameRu
+		s.scanStatus.WaitingUntil = nil
 		s.scanStatus.UpdatedAt = time.Now()
 		s.scanMu.Unlock()
 
-		prices, total, err := s.queryTrade2Securable(ctx, league, bp.SellQuery.Query, sess, snap)
+		// Background scan patiently waits out 50%-reserve windows instead of rushing into the user's browser quota.
+		prices, total, err := s.queryTrade2Securable(ctx, league, bp.SellQuery.Query, sess, snap, 0, onWait)
 		if err != nil {
 			s.mu.Lock()
 			cur.LastError = err.Error()
@@ -600,10 +825,10 @@ func (s *Service) runFullScan(ctx context.Context, league string, force bool, bp
 
 			s.scanMu.Lock()
 			s.scanStatus.LastError = err.Error()
+			s.scanStatus.WaitingUntil = nil
 			s.scanStatus.UpdatedAt = time.Now()
 			s.scanMu.Unlock()
 
-			// Stop immediately on 429 cooldown or cancellation instead of hammering GGG API.
 			if s.limiter.getCooldown() != nil || ctx.Err() != nil {
 				return
 			}
@@ -629,6 +854,7 @@ func (s *Service) runFullScan(ctx context.Context, league string, force bool, bp
 
 		s.scanMu.Lock()
 		s.scanStatus.Scanned = i + 1
+		s.scanStatus.WaitingUntil = nil
 		s.scanStatus.LastError = ""
 		s.scanStatus.UpdatedAt = time.Now()
 		s.scanMu.Unlock()
@@ -917,7 +1143,8 @@ func (s *Service) RefreshTrade2Floor(ctx context.Context, league, craftID string
 	s.mu.RUnlock()
 
 	if bp.SellQuery != nil {
-		prices, total, err := s.queryTrade2Securable(ctx, league, bp.SellQuery.Query, sess, snap)
+		// Single-item refresh queries only the finished item (1 search + 1 fetch) and fails fast if browser reserve is tight.
+		prices, total, err := s.queryTrade2Securable(ctx, league, bp.SellQuery.Query, sess, snap, 12*time.Second, nil)
 		if err != nil {
 			cur.LastError = err.Error()
 			return cur, err
@@ -933,22 +1160,6 @@ func (s *Service) RefreshTrade2Floor(ctx context.Context, league, craftID string
 		cur.Source = "trade2 (живой МВ)"
 		cur.UpdatedAt = time.Now()
 		cur.LastError = ""
-	}
-	if bp.WhiteBaseQuery != nil {
-		if prices, _, err := s.queryTrade2Securable(ctx, league, bp.WhiteBaseQuery.Query, sess, snap); err == nil && len(prices) > 0 {
-			floorDiv, _ := extractFloorAndHigh(prices)
-			if floorDiv > 0 {
-				cur.WhiteBaseDiv = floorDiv
-			}
-		}
-	}
-	if bp.PrepBaseQuery != nil {
-		if prices, _, err := s.queryTrade2Securable(ctx, league, bp.PrepBaseQuery.Query, sess, snap); err == nil && len(prices) > 0 {
-			floorDiv, _ := extractFloorAndHigh(prices)
-			if floorDiv > 0 {
-				cur.PrepBaseDiv = floorDiv
-			}
-		}
 	}
 
 	s.mu.Lock()
@@ -1016,8 +1227,16 @@ func BuildTrade2URL(league string, spec *catalog.TradeQuerySpec) string {
 	return "https://www.pathofexile.com/trade2/search/poe2/" + url.PathEscape(league) + "?q=" + url.QueryEscape(string(raw))
 }
 
-func (s *Service) queryTrade2Securable(ctx context.Context, league string, queryObj map[string]any, sess string, snap *MarketSnapshot) ([]float64, int, error) {
-	if err := s.limiter.wait(ctx, true); err != nil {
+func (s *Service) queryTrade2Securable(
+	ctx context.Context,
+	league string,
+	queryObj map[string]any,
+	sess string,
+	snap *MarketSnapshot,
+	maxWait time.Duration,
+	onWait func(until time.Time, reason string),
+) ([]float64, int, error) {
+	if err := s.limiter.wait(ctx, true, maxWait, onWait); err != nil {
 		return nil, 0, err
 	}
 
@@ -1074,7 +1293,7 @@ func (s *Service) queryTrade2Securable(ctx context.Context, league string, query
 		return nil, sr.Total, nil
 	}
 
-	if err := s.limiter.wait(ctx, false); err != nil {
+	if err := s.limiter.wait(ctx, false, maxWait, onWait); err != nil {
 		return nil, sr.Total, err
 	}
 

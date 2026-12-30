@@ -41,7 +41,9 @@ export interface ScanStatus {
   liveCount: number;
   currentCraftId?: string;
   currentCraftRu?: string;
+  waitingUntil?: string;
   cooldownUntil?: string;
+  budgetNoteRu?: string;
   lastError?: string;
   startedAt?: string;
   updatedAt: string;
