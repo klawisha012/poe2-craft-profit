@@ -11,6 +11,7 @@ import (
 )
 
 func main() {
+	host := os.Getenv("HOST")
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -28,7 +29,7 @@ func main() {
 		Format: "${time_rfc3339} ${method} ${uri} -> ${status} (${latency_human})\n",
 	}))
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		AllowOrigins: []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001", "http://127.0.0.1:3001"},
+		AllowOrigins: []string{"*"},
 		AllowMethods: []string{echo.GET, echo.POST, echo.OPTIONS},
 		AllowHeaders: []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept},
 	}))
@@ -44,8 +45,13 @@ func main() {
 	g.POST("/trade/refresh", h.RefreshTrade)
 	g.POST("/config", h.SaveConfig)
 
-	log.Printf("PoE 2 Craft Profit API (Go Echo) listening on http://127.0.0.1:%s", port)
-	if err := e.Start(":" + port); err != nil {
+	bindAddr := host + ":" + port
+	displayHost := host
+	if displayHost == "" {
+		displayHost = "0.0.0.0"
+	}
+	log.Printf("PoE 2 Craft Profit API (Go Echo) listening on http://%s:%s (all interfaces)", displayHost, port)
+	if err := e.Start(bindAddr); err != nil {
 		log.Fatal(err)
 	}
 }

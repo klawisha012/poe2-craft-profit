@@ -17,6 +17,9 @@ import {
   stopMarketScan
 } from "~/lib/api";
 import {
+  CraftSortKey,
+  CurrencySortKey,
+  TrapSortKey,
   attachUiPersistence,
   cachedDashboard,
   cachedScanState,
@@ -27,6 +30,36 @@ import {
   uiState
 } from "~/lib/store";
 
+const CRAFT_SORT_OPTIONS: { key: CraftSortKey; label: string; defaultDir: "asc" | "desc" }[] = [
+  { key: "margin", label: "Чистая маржа", defaultDir: "desc" },
+  { key: "ev", label: "Затраты EV", defaultDir: "asc" },
+  { key: "sellFloor", label: "Мин. цена продажи", defaultDir: "desc" },
+  { key: "roi", label: "Окупаемость (ROI)", defaultDir: "desc" },
+  { key: "bank", label: "Банк P90", defaultDir: "asc" },
+  { key: "base", label: "Цена базы (МВ)", defaultDir: "asc" },
+  { key: "listings", label: "Лоты МВ", defaultDir: "desc" },
+  { key: "name", label: "Название (А–Я)", defaultDir: "asc" }
+];
+
+const CURRENCY_SORT_OPTIONS: { key: CurrencySortKey; label: string; defaultDir: "asc" | "desc" }[] = [
+  { key: "divinePrice", label: "Цена в Божеств.", defaultDir: "desc" },
+  { key: "chaosPrice", label: "Цена в Хаосах", defaultDir: "desc" },
+  { key: "exaltedPrice", label: "Цена в Возвыш.", defaultDir: "desc" },
+  { key: "change7dPct", label: "Изменение за 7д %", defaultDir: "desc" },
+  { key: "ruName", label: "Название (А–Я)", defaultDir: "asc" },
+  { key: "categoryRu", label: "Категория", defaultDir: "asc" },
+  { key: "override", label: "Своя цена", defaultDir: "desc" }
+];
+
+const TRAP_SORT_OPTIONS: { key: TrapSortKey; label: string; defaultDir: "asc" | "desc" }[] = [
+  { key: "netMarginDiv", label: "Маржа / Убыток", defaultDir: "asc" },
+  { key: "floorDiv", label: "Мин. цена МВ", defaultDir: "desc" },
+  { key: "estCraftDiv", label: "Затраты EV", defaultDir: "desc" },
+  { key: "listingsIB", label: "Лотов МВ", defaultDir: "desc" },
+  { key: "nameRu", label: "Название (А–Я)", defaultDir: "asc" },
+  { key: "reasonRu", label: "Причина", defaultDir: "asc" }
+];
+
 export default function Home() {
   // Ephemeral UI status (never persisted to localStorage; POESESSID stays in memory only).
   const [busy, setBusy] = createSignal(false);
@@ -36,6 +69,8 @@ export default function Home() {
   const [poeSessInput, setPoeSessInput] = createSignal("");
   const [sessSavedMsg, setSessSavedMsg] = createSignal("");
   const [nowMs, setNowMs] = createSignal(Date.now());
+  const [mobileControlsOpen, setMobileControlsOpen] = createSignal(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = createSignal(false);
 
   attachUiPersistence();
 
@@ -54,6 +89,13 @@ export default function Home() {
     if (hasOverrides && !resourceWillRefetch) {
       void triggerSimulation(restored.floorOverrides, restored.currencyOverrides, false);
     }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && mobileInspectorOpen()) {
+        setMobileInspectorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
   });
 
   const [initialData, { refetch }] = createResource(
@@ -419,10 +461,32 @@ export default function Home() {
 
   return (
     <main class="ts-ledger-room">
-      <h1 class="title">Калькулятор маржи крафта PoE 2</h1>
+      <div class="title-row">
+        <h1 class="title">Калькулятор маржи крафта PoE 2</h1>
+        <div class="mobile-header-actions">
+          <button
+            type="button"
+            class="btn btn-quiet"
+            disabled={busy()}
+            onClick={triggerLiveRefresh}
+            aria-label="Обновить курсы"
+          >
+            {busy() ? "…" : "↻ Курсы"}
+          </button>
+          <button
+            type="button"
+            class="btn btn-quiet"
+            classList={{ "btn-primary": mobileControlsOpen() }}
+            aria-expanded={mobileControlsOpen()}
+            onClick={() => setMobileControlsOpen((v) => !v)}
+          >
+            {mobileControlsOpen() ? "Скрыть" : "Параметры"}
+          </button>
+        </div>
+      </div>
 
-      {/* Shared controls in one row */}
-      <div class="tools">
+      {/* Shared controls in one row on desktop, collapsible panel on phone */}
+      <div class="tools" classList={{ "mobile-open": mobileControlsOpen() }}>
         <label class="ctrl">
           <span>Лига</span>
           <select
@@ -613,7 +677,138 @@ export default function Home() {
             >
               {(d) => (
                 <div class="split-workspace">
-                  <div class="panel table-scroll">
+                  {/* Mobile sort bar + touch-friendly craft cards (<= 767px) */}
+                  <div class="mobile-only-stack">
+                    <div class="mobile-sort-bar">
+                      <label class="mobile-sort-label">
+                        <span>Сортировка</span>
+                        <select
+                          class="ctrl-select mobile-sort-select"
+                          value={uiState.craftSort.key}
+                          onChange={(e) => {
+                            const key = e.currentTarget.value as CraftSortKey;
+                            const meta = CRAFT_SORT_OPTIONS.find((o) => o.key === key);
+                            setUiState("craftSort", { key, dir: meta?.defaultDir ?? "desc" });
+                          }}
+                        >
+                          <For each={CRAFT_SORT_OPTIONS}>
+                            {(opt) => <option value={opt.key}>{opt.label}</option>}
+                          </For>
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        class="btn mobile-dir-btn"
+                        aria-label="Сменить направление сортировки"
+                        onClick={() =>
+                          setUiState("craftSort", {
+                            key: uiState.craftSort.key,
+                            dir: uiState.craftSort.dir === "desc" ? "asc" : "desc"
+                          })
+                        }
+                      >
+                        {uiState.craftSort.dir === "desc" ? "↓ Убыв." : "↑ Возр."}
+                      </button>
+                    </div>
+
+                    <div class="mobile-card-list">
+                      <For
+                        each={visibleCrafts()}
+                        fallback={
+                          <div class="panel mobile-empty">
+                            Нет крафтов, укладывающихся в фильтр ({uiState.bankroll > 0 ? `банк ${uiState.bankroll} Бож.` : uiState.slotFilter}).
+                          </div>
+                        }
+                      >
+                        {(item) => (
+                          <article
+                            class="panel m-card"
+                            classList={{
+                              selected: selectedCraft()?.id === item.id,
+                              "over-bank": uiState.bankroll > 0 && !item.fitsBankroll
+                            }}
+                            onClick={() => {
+                              setUiState("selectedCraftId", item.id);
+                              setTradeError("");
+                              setMobileInspectorOpen(true);
+                            }}
+                          >
+                            <div class="m-card-head">
+                              <div class="m-card-title-col">
+                                <div class="m-card-title">
+                                  <span class="m-rank">#{item.rank}</span> {item.nameRu}
+                                </div>
+                                <div class="m-card-badges">
+                                  <span class={item.floor.isLive ? "badge badge-live" : "badge badge-est"}>
+                                    {item.floor.isLive ? "МВ онлайн" : "оценка"}
+                                  </span>
+                                  <Show when={item.isTrap}>
+                                    <span class="badge badge-trap">Ловушка</span>
+                                  </Show>
+                                  <span class="m-slot-tag">{item.slotRu}</span>
+                                </div>
+                              </div>
+                              <div
+                                class="m-card-margin"
+                                classList={{
+                                  "val-profit": item.best.netMarginFloorDiv > 0,
+                                  "val-loss": item.best.netMarginFloorDiv <= 0
+                                }}
+                              >
+                                {fmtSignedDiv(item.best.netMarginFloorDiv)}
+                                <span class="m-card-roi">{fmtPct(item.best.roiFloorPct)}</span>
+                              </div>
+                            </div>
+
+                            <div class="m-kpi-row">
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">Затраты EV</span>
+                                <span class="m-kpi-v">{fmtDiv(item.best.meanNetCostDiv)}</span>
+                              </div>
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">Мин. цена</span>
+                                <span class="m-kpi-v">{item.floor.sellFloorDiv.toFixed(0)} Бож.</span>
+                              </div>
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">Банк P90</span>
+                                <span class="m-kpi-v">{item.best.recommendedBankDiv.toFixed(0)} Бож.</span>
+                              </div>
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">База (МВ)</span>
+                                <span class="m-kpi-v">
+                                  {fmtSmartPrice(item.best.baseCostDiv, d().divineToChaos, d().divineToExalted)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div class="m-card-foot">
+                              <span class="m-card-meta">
+                                {item.best.baseModeRu} • {item.floor.listingsIB} лот.
+                              </span>
+                              <div class="m-card-foot-right">
+                                <Show when={item.sellTradeUrl}>
+                                  {(url) => (
+                                    <a
+                                      class="trade-link"
+                                      href={url()}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      Trade2 ↗
+                                    </a>
+                                  )}
+                                </Show>
+                                <span class="m-open-cue">Схема →</span>
+                              </div>
+                            </div>
+                          </article>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+
+                  <div class="panel table-scroll desktop-table-wrap">
                     <table class="ledger-table">
                       <caption>
                         Нажмите заголовок любого столбца для сортировки. Нажмите строку для просмотра сметы, шагов и ручной правки цен.
@@ -747,16 +942,44 @@ export default function Home() {
 
                   <Show when={selectedCraft()}>
                     {(craft) => (
-                      <CraftInspector
-                        craft={craft()}
-                        divToChaos={d().divineToChaos}
-                        divToExalted={d().divineToExalted}
-                        simBusy={busy()}
-                        tradeBusy={tradeBusy()}
-                        tradeError={tradeError()}
-                        onApplyOverride={handleFloorOverride}
-                        onRefreshTrade={handleRefreshTrade}
-                      />
+                      <div
+                        class="inspector-shell"
+                        classList={{ "mobile-open": mobileInspectorOpen() }}
+                        role={mobileInspectorOpen() ? "dialog" : undefined}
+                        aria-modal={mobileInspectorOpen() ? "true" : undefined}
+                      >
+                        <div class="mobile-inspector-bar">
+                          <button
+                            type="button"
+                            class="btn btn-quiet"
+                            onClick={() => setMobileInspectorOpen(false)}
+                          >
+                            ← К списку
+                          </button>
+                          <span class="mobile-insp-bar-title">
+                            #{craft().rank} {craft().nameRu}
+                          </span>
+                          <span
+                            class="mobile-insp-bar-margin"
+                            classList={{
+                              "val-profit": craft().best.netMarginFloorDiv > 0,
+                              "val-loss": craft().best.netMarginFloorDiv <= 0
+                            }}
+                          >
+                            {fmtSignedDiv(craft().best.netMarginFloorDiv)}
+                          </span>
+                        </div>
+                        <CraftInspector
+                          craft={craft()}
+                          divToChaos={d().divineToChaos}
+                          divToExalted={d().divineToExalted}
+                          simBusy={busy()}
+                          tradeBusy={tradeBusy()}
+                          tradeError={tradeError()}
+                          onApplyOverride={handleFloorOverride}
+                          onRefreshTrade={handleRefreshTrade}
+                        />
+                      </div>
                     )}
                   </Show>
                 </div>
@@ -803,7 +1026,112 @@ export default function Home() {
                       Показано {filteredCurrencies().length} из {d().currencies.length} живых позиций биржи poe.ninja.
                     </span>
                   </div>
-                  <div class="table-scroll">
+
+                  {/* Mobile currency sort + cards (<= 767px) */}
+                  <div class="mobile-only-stack mobile-pad-stack">
+                    <div class="mobile-sort-bar">
+                      <label class="mobile-sort-label">
+                        <span>Сортировка</span>
+                        <select
+                          class="ctrl-select mobile-sort-select"
+                          value={uiState.currencySort.key}
+                          onChange={(e) => {
+                            const key = e.currentTarget.value as CurrencySortKey;
+                            const meta = CURRENCY_SORT_OPTIONS.find((o) => o.key === key);
+                            setUiState("currencySort", { key, dir: meta?.defaultDir ?? "desc" });
+                          }}
+                        >
+                          <For each={CURRENCY_SORT_OPTIONS}>
+                            {(opt) => <option value={opt.key}>{opt.label}</option>}
+                          </For>
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        class="btn mobile-dir-btn"
+                        aria-label="Сменить направление сортировки"
+                        onClick={() =>
+                          setUiState("currencySort", {
+                            key: uiState.currencySort.key,
+                            dir: uiState.currencySort.dir === "desc" ? "asc" : "desc"
+                          })
+                        }
+                      >
+                        {uiState.currencySort.dir === "desc" ? "↓ Убыв." : "↑ Возр."}
+                      </button>
+                    </div>
+
+                    <div class="mobile-card-list">
+                      <For each={filteredCurrencies()}>
+                        {(q) => (
+                          <div class="m-cur-card">
+                            <div class="m-cur-head">
+                              <div class="m-cur-name">
+                                {q.tierLabel ? `${q.tierLabel} ` : ""}
+                                {q.ruName}
+                              </div>
+                              <span class="m-slot-tag">{q.categoryRu}</span>
+                            </div>
+                            <Show when={q.minModLevel || q.noteRu}>
+                              <div class="row-sub">
+                                {q.minModLevel ? `Мин. ур. свойства: ${q.minModLevel}` : ""}
+                                {q.minModLevel && q.noteRu ? " • " : ""}
+                                {q.noteRu ?? ""}
+                              </div>
+                            </Show>
+                            <div class="m-kpi-row">
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">Божеств.</span>
+                                <span class="m-kpi-v">
+                                  {q.divinePrice >= 0.01 ? q.divinePrice.toFixed(2) : q.divinePrice.toFixed(4)}
+                                </span>
+                              </div>
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">Хаосы</span>
+                                <span class="m-kpi-v">
+                                  {q.chaosPrice >= 1 ? q.chaosPrice.toFixed(1) : q.chaosPrice.toFixed(2)}
+                                </span>
+                              </div>
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">Возвыш.</span>
+                                <span class="m-kpi-v">
+                                  {q.exaltedPrice >= 10 ? q.exaltedPrice.toFixed(0) : q.exaltedPrice.toFixed(2)}
+                                </span>
+                              </div>
+                              <div class="m-kpi">
+                                <span class="m-kpi-k">7д %</span>
+                                <span
+                                  class="m-kpi-v"
+                                  classList={{
+                                    "val-profit": q.change7dPct > 5,
+                                    "val-loss": q.change7dPct < -5,
+                                    "val-muted": Math.abs(q.change7dPct) <= 5
+                                  }}
+                                >
+                                  {q.change7dPct !== 0 ? fmtPct(q.change7dPct) : "—"}
+                                </span>
+                              </div>
+                            </div>
+                            <Show when={q.isCoreCraft}>
+                              <label class="m-cur-override">
+                                <span>Своя цена (Бож.)</span>
+                                <input
+                                  class="ctrl-input ctrl-input-num"
+                                  type="text"
+                                  inputmode="decimal"
+                                  placeholder={q.divinePrice.toFixed(2)}
+                                  value={uiState.currencyOverrides[q.key] ?? ""}
+                                  onChange={(e) => handleCurrencyOverride(q.key, e.currentTarget.value)}
+                                />
+                              </label>
+                            </Show>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+
+                  <div class="table-scroll desktop-table-wrap">
                     <table class="ledger-table">
                       <thead>
                         <tr>
@@ -884,7 +1212,123 @@ export default function Home() {
 
           <Match when={uiState.activeTab === "traps"}>
             <Show when={data()}>
-              <div class="panel table-scroll">
+              {/* Mobile trap sort + cards (<= 767px) */}
+              <div class="mobile-only-stack">
+                <div class="mobile-sort-bar">
+                  <label class="mobile-sort-label">
+                    <span>Сортировка</span>
+                    <select
+                      class="ctrl-select mobile-sort-select"
+                      value={uiState.trapSort.key}
+                      onChange={(e) => {
+                        const key = e.currentTarget.value as TrapSortKey;
+                        const meta = TRAP_SORT_OPTIONS.find((o) => o.key === key);
+                        setUiState("trapSort", { key, dir: meta?.defaultDir ?? "desc" });
+                      }}
+                    >
+                      <For each={TRAP_SORT_OPTIONS}>
+                        {(opt) => <option value={opt.key}>{opt.label}</option>}
+                      </For>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    class="btn mobile-dir-btn"
+                    aria-label="Сменить направление сортировки"
+                    onClick={() =>
+                      setUiState("trapSort", {
+                        key: uiState.trapSort.key,
+                        dir: uiState.trapSort.dir === "desc" ? "asc" : "desc"
+                      })
+                    }
+                  >
+                    {uiState.trapSort.dir === "desc" ? "↓ Убыв." : "↑ Возр."}
+                  </button>
+                </div>
+
+                <div class="mobile-card-list">
+                  <For
+                    each={sortedTraps()}
+                    fallback={
+                      <div class="panel mobile-empty">
+                        По текущим курсам и ценам рынка убыточных ловушек не обнаружено.
+                      </div>
+                    }
+                  >
+                    {(trap) => (
+                      <article
+                        class="panel m-card"
+                        onClick={() => {
+                          setUiState("selectedCraftId", trap.craftId);
+                          setUiState("onlyProfitable", false);
+                          setUiState("onlyFitsBank", false);
+                          setUiState("slotFilter", "Все слоты");
+                          setUiState("activeTab", "crafts");
+                          setMobileInspectorOpen(true);
+                        }}
+                      >
+                        <div class="m-card-head">
+                          <div class="m-card-title-col">
+                            <div class="m-card-title">{trap.nameRu}</div>
+                            <div class="m-card-badges">
+                              <span class={trap.isLive ? "badge badge-live" : "badge badge-est"}>
+                                {trap.isLive ? "МВ онлайн" : "оценка"}
+                              </span>
+                              <span class="m-slot-tag">{trap.slotRu}</span>
+                            </div>
+                          </div>
+                          <div
+                            class="m-card-margin"
+                            classList={{
+                              "val-loss": trap.netMarginDiv <= 0,
+                              "val-profit": trap.netMarginDiv > 0
+                            }}
+                          >
+                            {fmtSignedDiv(trap.netMarginDiv)}
+                            <span class="m-card-roi">{fmtPct(trap.roiPct)}</span>
+                          </div>
+                        </div>
+                        <div class="m-kpi-row m-kpi-3">
+                          <div class="m-kpi">
+                            <span class="m-kpi-k">Мин. цена МВ</span>
+                            <span class="m-kpi-v val-loss">{trap.floorTextRu}</span>
+                          </div>
+                          <div class="m-kpi">
+                            <span class="m-kpi-k">Затраты EV</span>
+                            <span class="m-kpi-v">{fmtDiv(trap.estCraftDiv)}</span>
+                          </div>
+                          <div class="m-kpi">
+                            <span class="m-kpi-k">Лотов МВ</span>
+                            <span class="m-kpi-v val-muted">{trap.listingsIB.toLocaleString("ru-RU")}</span>
+                          </div>
+                        </div>
+                        <div class="m-trap-reason">
+                          <div>{trap.reasonRu}</div>
+                          <div class="row-sub">{trap.breakEvenRu}</div>
+                        </div>
+                        <div class="m-card-foot">
+                          <Show when={trap.sellTradeUrl} fallback={<span />}>
+                            {(url) => (
+                              <a
+                                class="trade-link"
+                                href={url()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                Trade2 ↗
+                              </a>
+                            )}
+                          </Show>
+                          <span class="m-open-cue">Открыть крафт →</span>
+                        </div>
+                      </article>
+                    )}
+                  </For>
+                </div>
+              </div>
+
+              <div class="panel table-scroll desktop-table-wrap">
                 <table class="ledger-table">
                   <caption>
                     Рассчитывается динамически из Монте-Карло EV и цен рынка (без хардкода). Нажмите любую строку, чтобы открыть смету и проверить крафт.
@@ -1016,6 +1460,58 @@ export default function Home() {
           </Match>
         </Switch>
       </div>
+
+      {/* Fixed thumb-friendly bottom tab bar for phone viewports (<= 767px) */}
+      <nav class="mobile-bottom-nav" aria-label="Мобильная навигация">
+        <button
+          type="button"
+          class="m-nav-btn"
+          classList={{ active: uiState.activeTab === "crafts" }}
+          onClick={() => {
+            setMobileInspectorOpen(false);
+            setUiState("activeTab", "crafts");
+          }}
+        >
+          <span class="m-nav-label">Крафты</span>
+          <span class="m-nav-count">{data()?.crafts.length ?? 0}</span>
+        </button>
+        <button
+          type="button"
+          class="m-nav-btn"
+          classList={{ active: uiState.activeTab === "currencies" }}
+          onClick={() => {
+            setMobileInspectorOpen(false);
+            setUiState("activeTab", "currencies");
+          }}
+        >
+          <span class="m-nav-label">Валюты</span>
+          <span class="m-nav-count">{data()?.currencies.length ?? 0}</span>
+        </button>
+        <button
+          type="button"
+          class="m-nav-btn"
+          classList={{ active: uiState.activeTab === "traps" }}
+          onClick={() => {
+            setMobileInspectorOpen(false);
+            setUiState("activeTab", "traps");
+          }}
+        >
+          <span class="m-nav-label">Ловушки</span>
+          <span class="m-nav-count">{data()?.marketTraps.length ?? 0}</span>
+        </button>
+        <button
+          type="button"
+          class="m-nav-btn"
+          classList={{ active: uiState.activeTab === "settings" }}
+          onClick={() => {
+            setMobileInspectorOpen(false);
+            setUiState("activeTab", "settings");
+          }}
+        >
+          <span class="m-nav-label">Trade2</span>
+          <span class="m-nav-count">{data()?.hasPoeSessId ? "онл." : "—"}</span>
+        </button>
+      </nav>
     </main>
   );
 }

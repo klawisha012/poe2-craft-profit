@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vinxi dev --port 3000",
+    "dev": "vinxi dev --host 0.0.0.0 --port 3000",
     "build": "vinxi build",
-    "start": "vinxi start --port 3000",
+    "start": "vinxi start --host 0.0.0.0 --port 3000",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
