@@ -418,6 +418,63 @@ html, body {
   border: 1px solid #f5c2c2;
 }
 
+.trade-link {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 1px solid #dec39d;
+  border-radius: 3px;
+  padding: 0.06rem 0.38rem;
+  margin-left: 0.38rem;
+  text-decoration: none;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.trade-link:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.trade-btn {
+  text-decoration: none;
+}
+
+.insp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.4rem;
+}
+
+.insp-details {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+
+.insp-details summary {
+  cursor: pointer;
+  padding: 0.52rem 0.72rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  user-select: none;
+}
+
+.insp-details summary:hover {
+  background: rgba(22, 24, 28, 0.03);
+}
+
+.insp-details-body {
+  padding: 0.5rem 0.72rem 0.72rem;
+  border-top: 1px solid var(--rule);
+  background: var(--surface);
+}
+
 .slot-pills {
   display: flex;
   flex-wrap: wrap;

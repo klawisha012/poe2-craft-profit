@@ -102,6 +102,8 @@ export interface CraftEvaluation {
   floor: TradeFloorSnapshot;
   sellFilterHint: string;
   baseFilterHint: string;
+  sellTradeUrl?: string;
+  baseTradeUrl?: string;
   best: VariantSimResult;
   variants: VariantSimResult[];
   fitsBankroll: boolean;
@@ -122,6 +124,7 @@ export interface MarketTrap {
   listingsIB: number;
   isLive: boolean;
   source: string;
+  sellTradeUrl?: string;
   reasonRu: string;
   breakEvenRu: string;
 }

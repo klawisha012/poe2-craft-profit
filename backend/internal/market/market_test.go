@@ -1,6 +1,13 @@
 package market
 
-import "testing"
+import (
+	"encoding/json"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/klawisha012/poe2-craft-profit/backend/internal/catalog"
+)
 
 func TestExtractFloorAndHighTrimsSingleOutlier(t *testing.T) {
 	floor, high := extractFloorAndHigh([]float64{12.0, 1.0, 14.0, 20.0})
@@ -23,5 +30,33 @@ func TestParseRateLimitAndRetryAfter(t *testing.T) {
 	}
 	if sec := parseRetryAfterSeconds("42", nil); sec != 42 {
 		t.Fatalf("expected 42s from header, got %d", sec)
+	}
+}
+
+func TestBuildTrade2URLIncludesAllFilters(t *testing.T) {
+	bp := catalog.Blueprints()[0]
+	u := BuildTrade2URL("Conquerors of Wraeclast", bp.SellQuery)
+	if !strings.HasPrefix(u, "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast?q=") {
+		t.Fatalf("unexpected url prefix: %s", u)
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		t.Fatalf("url parse error: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(parsed.Query().Get("q")), &payload); err != nil {
+		t.Fatalf("invalid q JSON: %v", err)
+	}
+	q := payload["query"].(map[string]any)
+	status := q["status"].(map[string]any)
+	if status["option"] != "securable" {
+		t.Fatalf("expected securable status, got %v", status["option"])
+	}
+	filters := q["filters"].(map[string]any)
+	if filters["trade_filters"] == nil || filters["misc_filters"] == nil {
+		t.Fatalf("expected trade_filters and misc_filters in payload: %+v", filters)
+	}
+	if sortObj := payload["sort"].(map[string]any); sortObj["price"] != "asc" {
+		t.Fatalf("expected sort price asc, got %v", sortObj)
 	}
 }

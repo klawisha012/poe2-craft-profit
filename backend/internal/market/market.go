@@ -977,12 +977,8 @@ func extractFloorAndHigh(prices []float64) (floorDiv, highDiv float64) {
 	return floorDiv, highDiv
 }
 
-func (s *Service) queryTrade2Securable(ctx context.Context, league string, queryObj map[string]any, sess string, snap *MarketSnapshot) ([]float64, int, error) {
-	if err := s.limiter.wait(ctx, true); err != nil {
-		return nil, 0, err
-	}
-
-	// Always enforce Instant Buyout ONLY (securable), Collapse by Account (true), and Corrupted=false.
+// BuildTrade2Payload wraps a catalog query with Instant Buyout (securable), Collapse by Account, Corrupted=false, and price ascending sort.
+func BuildTrade2Payload(queryObj map[string]any) map[string]any {
 	qCopy := make(map[string]any, len(queryObj)+2)
 	for k, v := range queryObj {
 		qCopy[k] = v
@@ -999,11 +995,33 @@ func (s *Service) queryTrade2Securable(ctx context.Context, league string, query
 	filters["trade_filters"] = map[string]any{"filters": map[string]any{"collapse": map[string]any{"option": "true"}}}
 	qCopy["filters"] = filters
 
-	payload := map[string]any{
+	return map[string]any{
 		"query": qCopy,
 		"sort":  map[string]any{"price": "asc"},
 	}
-	bodyBytes, err := json.Marshal(payload)
+}
+
+// BuildTrade2URL returns a direct pathofexile.com/trade2 search URL with all filters pre-enabled via ?q=.
+func BuildTrade2URL(league string, spec *catalog.TradeQuerySpec) string {
+	if spec == nil || len(spec.Query) == 0 {
+		return ""
+	}
+	if strings.TrimSpace(league) == "" {
+		league = "Conquerors of Wraeclast"
+	}
+	raw, err := json.Marshal(BuildTrade2Payload(spec.Query))
+	if err != nil {
+		return ""
+	}
+	return "https://www.pathofexile.com/trade2/search/poe2/" + url.PathEscape(league) + "?q=" + url.QueryEscape(string(raw))
+}
+
+func (s *Service) queryTrade2Securable(ctx context.Context, league string, queryObj map[string]any, sess string, snap *MarketSnapshot) ([]float64, int, error) {
+	if err := s.limiter.wait(ctx, true); err != nil {
+		return nil, 0, err
+	}
+
+	bodyBytes, err := json.Marshal(BuildTrade2Payload(queryObj))
 	if err != nil {
 		return nil, 0, err
 	}

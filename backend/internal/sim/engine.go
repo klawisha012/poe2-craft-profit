@@ -61,6 +61,8 @@ type CraftEvaluation struct {
 	Floor            market.TradeFloorSnapshot `json:"floor"`
 	SellFilterHint   string                    `json:"sellFilterHint"`
 	BaseFilterHint   string                    `json:"baseFilterHint"`
+	SellTradeURL     string                    `json:"sellTradeUrl,omitempty"`
+	BaseTradeURL     string                    `json:"baseTradeUrl,omitempty"`
 	Best             VariantSimResult          `json:"best"`
 	Variants         []VariantSimResult        `json:"variants"`
 	FitsBankroll     bool                      `json:"fitsBankroll"`
@@ -82,6 +84,7 @@ type MarketTrap struct {
 	ListingsIB   int     `json:"listingsIB"`
 	IsLive       bool    `json:"isLive"`
 	Source       string  `json:"source"`
+	SellTradeURL string  `json:"sellTradeUrl,omitempty"`
 	ReasonRu     string  `json:"reasonRu"`
 	BreakEvenRu  string  `json:"breakEvenRu"`
 }
@@ -129,14 +132,19 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 		best := variants[bestIdx]
 
 		sellHint := ""
+		sellURL := ""
 		if bp.SellQuery != nil {
 			sellHint = bp.SellQuery.FilterHint
+			sellURL = market.BuildTrade2URL(snap.League, bp.SellQuery)
 		}
 		baseHint := ""
+		baseURL := ""
 		if bp.WhiteBaseQuery != nil {
 			baseHint = bp.WhiteBaseQuery.FilterHint
+			baseURL = market.BuildTrade2URL(snap.League, bp.WhiteBaseQuery)
 		} else if bp.PrepBaseQuery != nil {
 			baseHint = bp.PrepBaseQuery.FilterHint
+			baseURL = market.BuildTrade2URL(snap.League, bp.PrepBaseQuery)
 		}
 
 		fits := bankrollDiv <= 0 || best.RecommendedBankDiv <= bankrollDiv
@@ -156,6 +164,8 @@ func EvaluateAll(snap *market.MarketSnapshot, trials int, bankrollDiv float64, s
 			Floor:            floor,
 			SellFilterHint:   sellHint,
 			BaseFilterHint:   baseHint,
+			SellTradeURL:     sellURL,
+			BaseTradeURL:     baseURL,
 			Best:             best,
 			Variants:         variants,
 			FitsBankroll:     fits,
@@ -218,6 +228,7 @@ func DeriveTraps(evals []CraftEvaluation, divToChaos, divToEx float64) []MarketT
 			ListingsIB:   e.Floor.ListingsIB,
 			IsLive:       e.Floor.IsLive,
 			Source:       e.Floor.Source,
+			SellTradeURL: e.SellTradeURL,
 			ReasonRu:     reason,
 			BreakEvenRu:  breakEven,
 		})

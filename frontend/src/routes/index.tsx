@@ -656,6 +656,20 @@ export default function Home() {
                                 <Show when={item.isTrap}>
                                   <span class="badge badge-trap">Ловушка</span>
                                 </Show>
+                                <Show when={item.sellTradeUrl}>
+                                  {(url) => (
+                                    <a
+                                      class="trade-link"
+                                      href={url()}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={item.sellFilterHint}
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      Trade2 ↗
+                                    </a>
+                                  )}
+                                </Show>
                                 <span class="row-sub">
                                   {item.slotRu} • {item.best.baseModeRu} • спрос ~{item.metaDemandPct.toFixed(0)}%
                                 </span>
@@ -902,6 +916,19 @@ export default function Home() {
                             <span class={trap.isLive ? "badge badge-live" : "badge badge-est"}>
                               {trap.isLive ? "МВ онлайн" : "оценка"}
                             </span>
+                            <Show when={trap.sellTradeUrl}>
+                              {(url) => (
+                                <a
+                                  class="trade-link"
+                                  href={url()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  Trade2 ↗
+                                </a>
+                              )}
+                            </Show>
                             <span class="row-sub">{trap.slotRu}</span>
                           </th>
                           <td data-number="" class="val-loss">{trap.floorTextRu}</td>
